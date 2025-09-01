@@ -1,0 +1,2958 @@
+---
+title: "Wood_mouse_Xpop_seasonal_microbiome_analyses"
+author: "K Marsh"
+date: "16/02/2022"
+output: html_document
+---
+
+The following script provides the analyses complementing the article published in Frontiers 'Marsh et al. (2022) Synchronous seasonality in the gut microbiota of wild wood mouse populations. Front. Microbiol. 13:809735 ' (https://doi.org/10.3389/fmicb.2022.809735).
+
+This script is split into the following sections in line with the structure of the results. 
+1. Combining datasets and making phyloseq object (Wytham, Silwood, Colony)
+2. Data filtering and cleaning
+3. Cross-population comparisons
+4. Core microbiomes
+5. Predictors of gut microbiota composition
+6. Seasonal restructuring
+7. Individuality and seasonal convergence
+
+##### Section 1: Combining datasets and making phyloseq objects
+
+Load microbiome data (otu table and taxonomic assignments)
+```{r echo=FALSE, cache=TRUE}
+
+library(phyloseq)
+
+#Wytham and Colony data
+seqtab_WEWD_comb <- readRDS('ASV_table_Wytham_Experiment.rds') 
+taxa_Silva <- readRDS('Tax_table_Wytham_Experiment.rds') 
+#row.names(seqtab_WEWD_comb) ## these have extra info on the end of the names that we don't need e.g. "WE649_F_filt_trimL.fastq.gz" for WE seq files and '"WD10-B1.10" for WD seq files
+#want to keep only the "WE649" to correspond with Seq_ID in metadata files
+row.names(seqtab_WEWD_comb)<-sapply(strsplit(row.names(seqtab_WEWD_comb), "_"), `[`, 1) #change WE names
+#row.names(seqtab_WEWD_comb) #worked
+row.names(seqtab_WEWD_comb)<-sapply(strsplit(row.names(seqtab_WEWD_comb), "-"), `[`, 1) #change WD names
+#row.names(seqtab_WEWD_comb) #worked
+
+#Silwood data
+seqtab_silwood <- readRDS('ASV_table_silwood.rds') 
+seqtab_silwood_taxtab <- readRDS('Tax_table_Silwood.rds')
+
+```
+
+Load sample metadata
+```{r cache=TRUE}
+wyt_dat <- read.csv('Wytham_sample_metadata.csv') 
+exp_dat <- read.csv('Diet_shift_experiment_April_2017_results.csv') 
+sil_dat <- read.csv('Silwood_sample_metadata.csv') 
+
+#wytham metadata
+#colnames(wyt_dat) # 4,8,10,12,13,17,18,19
+wyt_dat_sub <- wyt_dat[,c(4,8,10,13,17,18,19)]
+#head(wyt_dat_sub)
+colnames(wyt_dat_sub)[colnames(wyt_dat_sub) == "XPIT_tag"] <- "Mouse.ID"
+colnames(wyt_dat_sub)[colnames(wyt_dat_sub) == "Month"] <- "Diet_Month"
+wyt_dat_sub$System <- "Wytham"
+#colnames(wyt_dat_sub) 
+#summary(wyt_dat_sub$Sequencing_round)
+
+#experiment metadata
+#colnames(exp_dat) #1,7,9,33,38
+exp_dat_sub <- exp_dat[,c(1,7,9,33,38)]
+#head(exp_dat_sub)
+exp_dat_sub$System <- "Colony"
+exp_dat_sub$Sequencing_round <- "Exp_Wyt"
+exp_dat_sub$Species <- "AS"
+colnames(exp_dat_sub)[colnames(exp_dat_sub) == "Seq_ID"] <- "Sequence_sample_code"
+colnames(exp_dat_sub)[colnames(exp_dat_sub) == "Diet.type"] <- "Diet_Month"
+colnames(exp_dat_sub)[colnames(exp_dat_sub) == "Batch"] <- "Extraction_batch"
+exp_dat_sub$Extraction_batch <- paste("B", exp_dat_sub$Extraction_batch, sep="")
+exp_dat_sub$Mouse.ID <- paste(exp_dat_sub$System, exp_dat_sub$Mouse.ID, sep="_")
+#head(exp_dat_sub)
+exp_dat_sub <- exp_dat_sub[,c("Mouse.ID", "Species", "Diet_Month","Extraction_batch","Sequencing_round",
+                              "Miseq_run", "Sequence_sample_code", "System" )]
+
+WEWD_meta <- rbind(wyt_dat_sub,exp_dat_sub)
+summary(WEWD_meta)
+
+colnames(sil_dat) #2, 8, 9, 17
+#head(sil_dat)
+sil_dat_sub <- sil_dat[,c(2,8,9,17)]
+sil_dat_sub$System <- "Silwood"
+colnames(sil_dat_sub)[colnames(sil_dat_sub) == "month"] <- "Diet_Month"
+colnames(sil_dat_sub)[colnames(sil_dat_sub) == "ID"] <- "Mouse.ID"
+colnames(sil_dat_sub)[colnames(sil_dat_sub) == "Sample_name"] <- "Sequence_sample_code"
+sil_dat_sub$Sequencing_round <- "Silwood"
+sil_dat_sub$Extraction_batch <- 'NA'
+sil_dat_sub$Miseq_run <- 'NA'
+
+```
+Make phyloseq object
+```{r cache=TRUE}
+#Wytham&Colony
+OTU<-otu_table(seqtab_WEWD_comb, taxa_are_rows=FALSE) 
+#sample_names(OTU)
+SAMP <-sample_data(WEWD_meta) 
+rownames(SAMP)<- SAMP$Sequence_sample_code
+#sample_names(SAMP)
+TAX <- tax_table(taxa_Silva)
+#rownames(TAX)
+#taxa_names(OTU)
+ps.WEWD <- phyloseq(OTU, SAMP, TAX) 
+#check that this contains right number of samples
+#ps.WEWD
+
+#Silwood
+#rownames(seqtab_silwood)
+rownames(seqtab_silwood)<-sapply(strsplit(rownames(seqtab_silwood),"\\-"), `[`, 2)
+rownames(sil_dat_sub)<-sil_dat_sub$Sequence_sample_code
+ps.Silwood <- phyloseq(otu_table(seqtab_silwood, taxa_are_rows = FALSE), 
+                               sample_data(sil_dat_sub), 
+                               tax_table(seqtab_silwood_taxtab))
+ps.Silwood
+
+#now merge the WEWD and Silwood phyloseq objects
+#?merge_phyloseq
+ps.all <- merge_phyloseq(ps.WEWD, ps.Silwood)
+#ps.all 
+
+```
+
+##### Section 2: Data filtering and cleaning
+
+```{r warning=FALSE, cache=TRUE}
+
+library(iNEXT)
+library(ggplot2)
+library(vegan)
+library(forcats)
+
+# add sample-wise read depth to metadata
+sample_data(ps.all)$readDepth <- rowSums(otu_table(ps.all))
+
+# Filter non-gut microbial taxa 
+tax_tab <- as.data.frame(tax_table(ps.all))
+ps.all.taxfilt <- subset_taxa(ps.all, Kingdom!="Eukaryota" & Kingdom!="Archaea" &
+                                Phylum!="NA" & Phylum!="Cyanobacteria" & Class!="Chloroplast" &
+                                Family!="Mitochondria")
+#get rid of taxa not found in any of these samples
+ps.all.taxfilt2 <- prune_taxa(taxa_sums(ps.all.taxfilt) > 0, ps.all.taxfilt)
+
+#change ASV names to something nicer to read, and store original full sequences for each ASV in ref.seq slot
+dna <- Biostrings::DNAStringSet(taxa_names(ps.all.taxfilt2))
+names(dna) <- taxa_names(ps.all.taxfilt2)
+ps.all.taxfilt2 <- merge_phyloseq(ps.all.taxfilt2, dna)
+taxa_names(ps.all.taxfilt2) <- paste0("ASV", seq(ntaxa(ps.all.taxfilt2)))
+#taxa_names(ps.all.taxfilt2)
+
+#save master phyloseq object
+#saveRDS(ps.all.taxfilt2, '~/Full_16S_WEWD_plus_Silwood_phyloseq_taxfilt.rds')
+
+```
+Sample-wise filtering using iNEXT analyses
+
+```{r cache=TRUE}
+
+ps.all <- ps.all.taxfilt2
+#what does read depth across samples look like before filtering?
+summary(sample_data(ps.all)$readDepth)
+taxa_are_rows(ps.all)
+otu_tab <- as.data.frame(otu_table(ps.all))
+otu_tab <- t(otu_tab) #make sure sample are columns and species are rows
+
+#run iNEXT
+ps.all_q0 <- iNEXT(otu_tab)
+
+#plot curves
+ggiNEXT(ps.all_q0, type = 1, color.var = "none") +
+  theme(legend.position="none") +
+  ggtitle("iNEXT sample-sized based rarefaction/extrapolation curve \n Full 16S dataset") +
+  xlim(0,15000) 
+
+ggiNEXT(ps.all_q0, type = 2, color.var = "none") +
+  theme(legend.position="none") +
+  ggtitle("iNEXT sample completedness curve \n Full 16S dataset") +
+  xlim(0,8300) 
+
+#prune samples where read depth < 8000
+ps.all.prune <- prune_samples(sample_sums(ps.all)>=8000, ps.all) 
+#ps.all.prune 
+#saveRDS(ps.all.prune, '~/Full_16S_WEWD_plus_Silwood_phyloseq_sampfilt.rds')
+#summary(as.factor(sample_data(ps.all.prune)$System))
+
+```
+
+OTU prevalence/abundance filtering
+```{r cache=TRUE}
+##criteria; keep taxa with > 1 copy in at least 1% samples
+#removes any OTUs that weren't present in at least than 1% samples with a copy number more than 1 (which will remove singletons)
+ps.all.prune.filt = filter_taxa(ps.all.prune, function(x) sum(x > 1) > (0.01*length(x)), prune=TRUE) 
+#ps.all.prune.filt 
+#saveRDS(ps.all.prune.filt, '~/Full_16S_WEWD_plus_Silwood_phyloseq_OTUfilt.rds')
+```
+
+Make separate phyloseq objects per dataset (Wytham/Silwood) and add back in full metadata
+
+```{r cache=TRUE}
+sample_data(ps.all.prune.filt)$System <- as.factor(sample_data(ps.all.prune.filt)$System)
+
+## Wytham
+ps.wyt <- subset_samples(ps.all.prune.filt, System=="Wytham")
+ps.wyt <- prune_taxa(taxa_sums(ps.wyt) > 0, ps.wyt)#get rid of taxa not found in any of these samples
+wyt_dat2 <- as(sample_data(ps.wyt), 'data.frame')
+wyt_dat_comb <- merge(wyt_dat, wyt_dat2, by="Sequence_sample_code")
+SAMP <- sample_data(wyt_dat_comb)
+rownames(SAMP) <- SAMP$Sequence_sample_code
+ps.wyt.comb <- phyloseq(otu_table(otu_table(ps.wyt)), tax_table(tax_table(ps.wyt)), sample_data(SAMP), refseq(refseq(ps.wyt)))
+#saveRDS(ps.wyt.comb, '~/Wythmam_phyloseq_WEWDSIL_combfilt_raw.rds')
+
+## Silwood
+ps.sil <- subset_samples(ps.all.prune.filt, System=="Silwood")
+ps.sil <- prune_taxa(taxa_sums(ps.sil) > 0, ps.sil)#get rid of taxa not found in any of these samples
+colnames(sil_dat)[colnames(sil_dat) == "Sample_name"] <- "Sequence_sample_code"
+sil_dat2 <- as(sample_data(ps.sil), 'data.frame')
+sil_dat_comb <- merge(sil_dat, sil_dat2, by="Sequence_sample_code")
+SAMP <- sample_data(sil_dat_comb)
+rownames(SAMP) <- SAMP$Sequence_sample_code
+ps.sil.comb <- phyloseq(otu_table(otu_table(ps.sil)), tax_table(tax_table(ps.sil)), sample_data(SAMP))
+#saveRDS(ps.sil.comb, '~/Silwood_phyloseq_WEWDSIL_combfilt_raw.rds')
+
+```
+
+##### Section 3: Cross-population comparisons
+
+```{r message=FALSE, warning=FALSE, cache=TRUE}
+library(phyloseq)
+library(ggplot2)
+library(forcats)
+library(reshape2)
+library(plyr) ; library(dplyr)
+library(compositions)
+# install.packages("remotes")
+# remotes::install_github("microbiome/microbiome")
+library(microbiome)
+library(gridExtra)
+library(RColorBrewer)
+library(DECIPHER)
+library(phangorn)
+library(VennDiagram)
+
+ps.WSC<-ps.all.prune.filt
+#ps.WSC <- subset_samples(ps.WSC, System=="Wytham" | System=="Silwood" | System=="Colony")
+ps.WSC <- subset_samples(ps.WSC, Species=="AS")
+#summary(sample_data(ps.WSC))
+ps.WSC <- prune_taxa(taxa_sums(ps.WSC) > 0, ps.WSC)#get rid of taxa not found in any of these samples
+ps.WSC.ra <- transform_sample_counts(ps.WSC, function(x) x/sum(x))#transform to relative abudnace
+levels(sample_data(ps.WSC.ra)$Mouse.ID)[levels(sample_data(ps.WSC.ra)$Mouse.ID)==''] <- NA
+meta <- as(sample_data(ps.WSC.ra), 'data.frame')
+#levels(meta$Mouse.ID) 
+
+```
+
+Ordinations of samples across populations
+
+```{r cache=TRUE}
+
+## Bray-Curtis
+sample_ord1 <- ordinate(ps.WSC.ra, method= "PCoA", distance= "bray")
+plot_bray <- plot_ordination(ps.WSC.ra, sample_ord1, type = "samples", color = "System") +
+  theme_bw() + ggtitle("Bray-Curtis") +
+  scale_colour_manual(values=c("lightgoldenrod", "springgreen3", "dodgerblue")) +
+  coord_equal(ratio=1)
+#plot_bray
+##Jaccard
+ps.WSC.pa <- transform_sample_counts(ps.WSC.ra, function(x) 1*(x>0)) 
+sample_ord2 <- ordinate(ps.WSC.pa, method= "PCoA", distance= "jaccard")
+plot_jacc <- 
+  plot_ordination(ps.WSC.pa, sample_ord1, type = "samples", color = "System") +
+  theme_bw() + ggtitle("Jaccard") +
+  theme(legend.position = "none") +
+  scale_colour_manual(values=c("lightgoldenrod", "springgreen3", "dodgerblue"))
+#plot_jacc
+#ggsave('WSC_jaccard_ordination_biplot.pdf',plot_jacc, width=15, height=10)
+
+##UniFrac (need to build phy_tree)
+seq <- DNAStringSet(refseq(ps.WSC.ra)) #align ASVs
+alignment <- AlignSeqs(DNAStringSet(seq), anchor=NA)
+#construct phylogenetic tree, using neighbour-joining tree as starting point for GTR+G+I
+phang.align <- phyDat(as(alignment, "matrix"), type="DNA" ) #phyDat in Phangorn package
+dm <- dist.ml (phang.align) #function dist.ml in phangorn package
+treeNJ <- NJ(dm)
+fit = pml(treeNJ, data =phang.align) 
+
+fitGTR <- update(fit, k=4, inv=0.2 ) 
+fitGTR <- optim.pml(fitGTR, model="GTR", optInv=TRUE, optGamma=TRUE ,
+                    rearrangement = "stochastic", control = pml.control(trace = 0 ))
+
+ps_WSC_plustree <- phyloseq(tax_table(ps.WSC.ra), 
+                               sample_data (ps.WSC.ra), 
+                               otu_table(ps.WSC.ra), 
+                               refseq(refseq(ps.WSC.ra)),
+                               phy_tree(fitGTR$tree)) #this is the newly added phylogenetic tree of microbial sequences
+#ps_WSC_plustree
+#saveRDS(ps_WSC_plustree, '~/Full_Wytham_Silwood_Colony_physeq_raTrans_plusphytree.rds')
+
+#unweighted
+sample_ord_unifrac <- ordinate(ps_WSC_plustree, method= "PCoA", distance= "unifrac")
+uni_ord1 <- plot_ordination(ps_WSC_plustree, sample_ord_unifrac, type = "samples", color = "System") +
+  theme_bw() + ggtitle("Unweighted UniFrac") + theme(legend.position = "none") +
+  scale_colour_manual(values=c("lightgoldenrod", "springgreen3", "dodgerblue")) 
+#weighted
+sample_ord_wunifrac <- ordinate(ps_WSC_plustree, method= "PCoA", distance= "wunifrac")
+uni_ord2 <- plot_ordination(ps_WSC_plustree, sample_ord_wunifrac, type = "samples", color = "System") +
+  theme_bw() + ggtitle("Weighted UniFrac") + theme(legend.position = "none") +
+  scale_colour_manual(values=c("lightgoldenrod", "springgreen3", "dodgerblue")) 
+#unifrac_combplot <- grid.arrange(uni_ord1, uni_ord2, ncol=2)
+#ggsave('WSC_unifrac_ordination_biplots.pdf',unifrac_combplot, width=15, height=10)
+```
+
+Relative abundance composition at Order level
+
+```{r cache=TRUE}
+ps.WSC.ra.Ordglom <- ps.WSC.ra %>%
+  tax_glom(taxrank = "Order") %>%                     
+  merge_samples(group = "System") %>%
+  psmelt() %>%                                         
+  arrange(Order)
+
+#too many categories, group less abundant into 'other'
+ps.WSC.ra.Ordglom$Order <- ps.WSC.ra.Ordglom$Order %>% 
+  fct_collapse(Other = c("NA", "Unknown_Order" , "Mycoplasmatales", "Rhodospirillales",
+                         "Burkholderiales","Campylobacterales","Erysipelotrichales",
+                         "Anaeroplasmatales", "NB1-n", "Mollicutes_RF9", "Legionellales",
+                         "Micrococcales", "Elusimicrobiales", "Actinomycetales", 
+                         "Deferribacterales", "Flavobacteriales",  "Hot_Creek_32",
+                         "Opitutae_vadinHA64", "Rhizobiales", "Chthoniobacterales",
+                         "Corynebacteriales", "Pasteurellales", "Xanthomonadales", NA,
+                         "Pseudomonadales" , "Spirochaetales", "Propionibacteriales",
+                         "Bacillales"))
+
+colourCount = length(unique(ps.WSC.ra.Ordglom$Order))
+getPalette = colorRampPalette(brewer.pal(12, "Paired"))
+
+level_order2 <- c("Colony", "Wytham", "Silwood")
+level_order3 <- c("Bacteroidales", "Bifidobacteriales", "Clostridiales", "Coriobacteriales",
+                  "Desulfovibrionales", "Enterobacteriales", "Lactobacillales", 
+                  "Rickettsiales", "Other")
+
+ps.WSC.ra.Ordglom$Order <- factor(ps.WSC.ra.Ordglom$Order, ordered = F, levels = level_order3)
+
+p2 <- ggplot(ps.WSC.ra.Ordglom, aes(x = factor(Sample, levels = level_order2), 
+                                    y = Abundance, fill = Order)) + 
+  geom_bar(stat = "identity", position="fill")  +
+  ylab("Relative Abundance") + xlab("Population") +
+  theme_bw() +
+  # theme(axis.text=element_text(size=16),axis.title=element_text(size=16), 
+  #       title = element_text(size=16), legend.text = element_text(size=14), 
+  #       legend.title = element_text(size=16))+
+  theme(legend.text = element_text(size=8), legend.title = element_text(size=10),
+        legend.key.size = unit(0.4,'cm'), legend.position = "top")+
+  scale_fill_manual(values = brewer.pal(9,"Paired"))
+
+###Combine with jaccard and unifrac ordination plots
+grid.arrange(p2, plot_jacc, uni_ord1, uni_ord2, nrow=2)
+```
+Plot per sample
+```{r cache=TRUE}
+ps.WSC.ra.Ordglom2 <- ps.WSC.ra %>%
+  tax_glom(taxrank = "Order") %>%   
+  psmelt() %>%                                         
+  #filter(Abundance > 0.02) %>%  
+  arrange(Order)
+
+ps.WSC.ra.Ordglom2$Order <- ps.WSC.ra.Ordglom2$Order %>% 
+  fct_collapse(Other = c("NA", "Unknown_Order" , "Mycoplasmatales", "Rhodospirillales",
+                         "Burkholderiales","Campylobacterales","Erysipelotrichales",
+                         "Anaeroplasmatales", "NB1-n", "Mollicutes_RF9", "Legionellales",
+                         "Micrococcales", "Elusimicrobiales", "Actinomycetales", 
+                         "Deferribacterales", "Flavobacteriales",  "Hot_Creek_32",
+                         "Opitutae_vadinHA64","Rhizobiales", "Chthoniobacterales",
+                         "Corynebacteriales", "Pasteurellales", "Xanthomonadales", NA,
+                         "Pseudomonadales" , "Spirochaetales", "Propionibacteriales",
+                         "Bacillales"))
+
+ps.WSC.ra.Ordglom2$Order <- factor(ps.WSC.ra.Ordglom2$Order, ordered = F, levels = level_order3)
+
+p2b <- ggplot(ps.WSC.ra.Ordglom2, aes(x = factor(Sample), 
+                                     y = Abundance, fill = Order)) + 
+  geom_bar(stat = "identity", position="fill", width = 1)  +
+  facet_grid(~factor(System, levels = level_order2), scales = "free_x", space = "free_x") + 
+  ylab("Relative Abundance") + xlab("Population") +
+  theme_bw() +
+  # theme(axis.text=element_text(size=16),axis.title=element_text(size=16), 
+  #       title = element_text(size=16), legend.text = element_text(size=14), 
+  #       legend.title = element_text(size=16))+
+  theme(legend.text = element_text(size=8), legend.title = element_text(size=10),
+        legend.key.size = unit(0.4,'cm'), legend.position = "top", 
+        axis.text.x = element_blank(), axis.ticks.x = element_blank())+
+  scale_fill_manual(values = brewer.pal(9,"Paired"))
+p2b
+
+```
+
+Overlap in taxa present across populations, at different taxonomic levels (Venn diagrams)
+
+```{r echo=FALSE, cache=TRUE}
+full.ASV.list <- as.list(taxa_names(ps.WSC))
+#full.ASV.list 
+
+ps.wyt <- subset_samples(ps.WSC, System=="Wytham")
+ps.wyt <- prune_taxa(taxa_sums(ps.wyt) > 0, ps.wyt)
+wyt.ASV.list <- as.list(taxa_names(ps.wyt))      
+ps.sil <- subset_samples(ps.WSC, System=="Silwood")
+ps.sil <- prune_taxa(taxa_sums(ps.sil) > 0, ps.sil)
+sil.ASV.list <- as.list(taxa_names(ps.sil))   
+ps.col <- subset_samples(ps.WSC, System=="Colony")
+ps.col <- prune_taxa(taxa_sums(ps.col) > 0, ps.col)
+col.ASV.list <- as.list(taxa_names(ps.col))  
+
+#intersect(wyt.ASV.list, sil.ASV.list) 
+#intersect(full.ASV.list, wyt.ASV.list)
+#intersect(wyt.ASV.list, col.ASV.list) 
+common_ASVs_WC <- as.list(intersect(wyt.ASV.list, col.ASV.list))
+#saveRDS(common_ASVs_WC, '~/Wyt_exp_common_ASV_list_new_820.rds')
+#intersect(sil.ASV.list, col.ASV.list) 
+#Silwood has 0 ASVs in common with wytham or colony...could be the way that I merged the phyloseq objects?
+#one way to check would be to look for duplicate ASV sequences in the refseq slot of the master phyloseq object:
+#refseq(ps.all)
+ASV.dat <- as.data.frame(refseq(ps.all))
+ASV.seq.list <- as.list(strsplit(as.character(ASV.dat$x), ' ', fixed=TRUE))
+#length(ASV.seq.list) 
+#length(unique(ASV.seq.list)) 
+#check intersect of actual ASVs (rather than the names I gave them)
+ASV.dat.wyt <- as.data.frame(refseq(ps.wyt))
+ASV.seq.list.wyt <- as.list(strsplit(as.character(ASV.dat.wyt$x), ' ', fixed=TRUE))
+#length(ASV.seq.list.wyt)
+ASV.dat.sil <- as.data.frame(refseq(ps.sil))
+ASV.seq.list.sil <- as.list(strsplit(as.character(ASV.dat.sil$x), ' ', fixed=TRUE))
+#head(ASV.seq.list.sil)
+#intersect(ASV.seq.list.wyt, ASV.seq.list.sil) 
+ASV.dat.col <- as.data.frame(refseq(ps.col))
+ASV.seq.list.col <- as.list(strsplit(as.character(ASV.dat.col$x), ' ', fixed=TRUE))
+#intersect(ASV.seq.list.wyt, ASV.seq.list.col)
+#intersect(ASV.seq.list.sil, ASV.seq.list.col) 
+#no duplicated ASVs from merging phyloseq objects 
+
+#check to see whether there are SVs common between wytham/experiment sampels that were processed in separate batches (WD v C) vs. together
+ps.wyt.WD <- subset_samples(ps.wyt, Sequencing_round=="Wyt_Diss")
+ps.wyt.WD <- prune_taxa(taxa_sums(ps.wyt.WD) > 0, ps.wyt.WD)
+wytWD.ASV.list <- as.list(taxa_names(ps.wyt.WD)) 
+#intersect(wytWD.ASV.list, col.ASV.list) 
+
+ps.wyt.WE <- subset_samples(ps.wyt, Sequencing_round=="Exp_Wyt")
+ps.wyt.WE <- prune_taxa(taxa_sums(ps.wyt.WE) > 0, ps.wyt.WE)
+wytWE.ASV.list <- as.list(taxa_names(ps.wyt.WE))
+#intersect(wytWE.ASV.list, col.ASV.list) 
+
+draw.triple.venn(1574,1045,863,0,0,820,0 ,category= c("Wytham", "Silwood", "Colony"),
+                 fill = c("blue", "green","yellow"), alpha = rep(0.3,3),
+                 col= rep("grey", 3),
+                 cat.cex = 2, cex = 2,
+                 cat.fontfamily = rep("sans", 3),
+                 cat.dist = c(0.1,0.005,0.1))
+
+### repeat at different taxanomic levels
+#Genus
+ps.WSC_genusglom <- tax_glom(ps.WSC, taxrank = "Genus") #126 genus
+full.ASV.list <- as.list(taxa_names(ps.WSC_genusglom))
+#full.ASV.list 
+
+ps.wytWEWD_genusglom <- subset_samples(ps.WSC_genusglom, System=="Wytham")
+ps.wytWEWD_genusglom <- prune_taxa(taxa_sums(ps.wytWEWD_genusglom) > 0, ps.wytWEWD_genusglom)
+wytWEWD.genus.list <- as.list(taxa_names(ps.wytWEWD_genusglom))     
+ps.wytWD_genusglom <- subset_samples(ps.WSC_genusglom, System=="Wytham" & Sequencing_round=="Wyt_Diss")
+ps.wytWD_genusglom <- prune_taxa(taxa_sums(ps.wytWD_genusglom) > 0, ps.wytWD_genusglom)
+wytWD.genus.list <- as.list(taxa_names(ps.wytWD_genusglom))     
+ps.wytWE_genusglom <- subset_samples(ps.WSC_genusglom, System=="Wytham" & Sequencing_round=="Exp_Wyt")
+ps.wytWE_genusglom <- prune_taxa(taxa_sums(ps.wytWE_genusglom) > 0, ps.wytWE_genusglom)
+wytWE.genus.list <- as.list(taxa_names(ps.wytWE_genusglom))      
+ps.sil_genusglom <- subset_samples(ps.WSC_genusglom, System=="Silwood")
+ps.sil_genusglom <- prune_taxa(taxa_sums(ps.sil_genusglom) > 0, ps.sil_genusglom)
+sil.genus.list <- as.list(taxa_names(ps.sil_genusglom))      
+ps.col_genusglom <- subset_samples(ps.WSC_genusglom, System=="Colony")
+ps.col_genusglom <- prune_taxa(taxa_sums(ps.col_genusglom) > 0, ps.col_genusglom)
+col.genus.list <- as.list(taxa_names(ps.col_genusglom))     
+
+wyt_sil_list <- as.list(intersect(wytWEWD.genus.list, sil.genus.list))
+# wytWEWD.genus.list
+# col.genus.list
+# intersect(wytWEWD.genus.list, col.genus.list)
+# intersect(wytWD.genus.list, col.genus.list)
+# intersect(wytWE.genus.list, col.genus.list) 
+# list1 <- intersect(sil.genus.list, col.genus.list) 
+# intersect(wytWEWD.genus.list, list1) 
+
+draw.triple.venn(119,92,95,87,77,94,77 ,category= c("Wytham", "Silwood", "Colony"),
+                 fill = c("blue", "green","yellow"), alpha = rep(0.3,3),
+                 col= rep("grey", 3),
+                 cat.cex = 2, cex = 2,
+                 cat.fontfamily = rep("sans", 3),
+                 cat.dist = c(0.1,0.1,0.1),
+                 rotation = 1)
+
+core_genus_list <- as.list(intersect(wyt_sil_list, col.genus.list)) #77
+#tax_table(ps.WSC_genusglom)[,6]
+tax_tab_genus_glom <- as.data.frame(tax_table(ps.WSC_genusglom)[,6])
+tax_tab_core_genus_sub <- subset(tax_tab_genus_glom, rownames(tax_tab_genus_glom)%in%core_genus_list)
+#tax_tab_core_genus_sub
+
+#Order
+ps.WSC_ordglom <- tax_glom(ps.WSC, taxrank = "Order") 
+full.ASV.list <- as.list(taxa_names(ps.WSC_ordglom))
+#full.ASV.list #34 orders
+
+ps.wytWEWD_ordglom <- subset_samples(ps.WSC_ordglom, System=="Wytham")
+ps.wytWEWD_ordglom <- prune_taxa(taxa_sums(ps.wytWEWD_ordglom) > 0, ps.wytWEWD_ordglom)
+wytWEWD.ord.list <- as.list(taxa_names(ps.wytWEWD_ordglom))      
+ps.wytWD_ordglom <- subset_samples(ps.WSC_ordglom, System=="Wytham" & Sequencing_round=="Wyt_Diss")
+ps.wytWD_ordglom <- prune_taxa(taxa_sums(ps.wytWD_ordglom) > 0, ps.wytWD_ordglom)
+wytWD.ord.list <- as.list(taxa_names(ps.wytWD_ordglom))     
+ps.wytWE_ordglom <- subset_samples(ps.WSC_ordglom, System=="Wytham" & Sequencing_round=="Exp_Wyt")
+ps.wytWE_ordglom <- prune_taxa(taxa_sums(ps.wytWE_ordglom) > 0, ps.wytWE_ordglom)
+wytWE.ord.list <- as.list(taxa_names(ps.wytWE_ordglom))   
+ps.sil_ordglom <- subset_samples(ps.WSC_ordglom, System=="Silwood")
+ps.sil_ordglom <- prune_taxa(taxa_sums(ps.sil_ordglom) > 0, ps.sil_ordglom)
+sil.ord.list <- as.list(taxa_names(ps.sil_ordglom))    
+ps.col_ordglom <- subset_samples(ps.WSC_ordglom, System=="Colony")
+ps.col_ordglom <- prune_taxa(taxa_sums(ps.col_ordglom) > 0, ps.col_ordglom)
+col.ord.list <- as.list(taxa_names(ps.col_ordglom)) 
+
+# intersect(wytWEWD.ord.list, sil.ord.list) 
+# intersect(wytWD.ord.list, col.ord.list) 
+# intersect(wytWE.ord.list, col.ord.list) 
+# list1 <- intersect(sil.ord.list, col.ord.list) 
+# intersect(list1, wytWEWD.ord.list) 
+
+draw.triple.venn(31,28,28,25,25,28,25 ,category= c("Wytham", "Silwood", "Colony"),
+                 fill = c("blue", "green","yellow"), alpha = rep(0.3,3),
+                 col= rep("grey", 3),
+                 cat.cex = 2, cex = 2,
+                 cat.fontfamily = rep("sans", 3),
+                 cat.dist = c(0.1,0.1,0.1),
+                 rotation = 2)
+
+#Phylum
+ps.WSC_phyglom <- tax_glom(ps.WSC.ra, taxrank = "Phylum") 
+full.ASV.list <- as.list(taxa_names(ps.WSC_phyglom))
+#full.ASV.list 
+
+ps.wytWEWD_phyglom <- subset_samples(ps.WSC_phyglom, System=="Wytham")
+ps.wytWEWD_phyglom <- prune_taxa(taxa_sums(ps.wytWEWD_phyglom) > 0, ps.wytWEWD_phyglom)
+wytWEWD.phy.list <- as.list(taxa_names(ps.wytWEWD_phyglom))     
+ps.wytWD_phyglom <- subset_samples(ps.WSC_phyglom, System=="Wytham" & Sequencing_round=="Wyt_Diss")
+ps.wytWD_phyglom <- prune_taxa(taxa_sums(ps.wytWD_phyglom) > 0, ps.wytWD_phyglom)
+wytWD.phy.list <- as.list(taxa_names(ps.wytWD_phyglom))    
+ps.wytWE_phyglom <- subset_samples(ps.WSC_phyglom, System=="Wytham" & Sequencing_round=="Exp_Wyt")
+ps.wytWE_phyglom <- prune_taxa(taxa_sums(ps.wytWE_phyglom) > 0, ps.wytWE_phyglom)
+wytWE.phy.list <- as.list(taxa_names(ps.wytWE_phyglom))    
+ps.sil_phyglom <- subset_samples(ps.WSC_phyglom, System=="Silwood")
+ps.sil_phyglom <- prune_taxa(taxa_sums(ps.sil_phyglom) > 0, ps.sil_phyglom)
+sil.phy.list <- as.list(taxa_names(ps.sil_phyglom))  
+ps.col_phyglom <- subset_samples(ps.WSC_phyglom, System=="Colony")
+ps.col_phyglom <- prune_taxa(taxa_sums(ps.col_phyglom) > 0, ps.col_phyglom)
+col.phy.list <- as.list(taxa_names(ps.col_phyglom))     
+#wytWEWD.phy.list #ASV1, 4, 12, 22, 34, 51, 102, 368, 375
+#sil.phy.list     #ASV1, 4, 12, 22, 34, 51, 102, 368, 8327
+#col.phy.list     #ASV1, 4, 12, 22, 34, 51, 102, 368, 375
+#wytham and colony share all 9 of their phyla, and 375 is unique to w/c (not in silwood)
+# silwood shares 8 phyla with wytham and colony, but had one unique phylum 8327
+#tax_table(ps.WSC_phyglom)[,2] #375=Spriochaetae, 8327=Elusimicrobia
+
+# intersect(wytWEWD.phy.list, sil.phy.list) 
+# intersect(wytWD.phy.list, col.phy.list) 
+# intersect(wytWE.phy.list, col.phy.list) 
+# list1 <- intersect(sil.phy.list, col.phy.list) 
+# intersect(list1, wytWEWD.phy.list) 
+# intersect(wytWEWD.phy.list, col.phy.list)
+
+draw.triple.venn(9,9,9,8,8,9,8 ,category= c("Wytham", "Silwood", "Colony"),
+                 fill = c("blue", "green","yellow"), alpha = rep(0.3,3),
+                 col= rep("grey", 3),
+                 cat.cex = 2, cex = 2,
+                 cat.fontfamily = rep("sans", 3),
+                 cat.dist = c(0.1,0.1,0.1))
+
+#plot within vs between sequ run % shared taxa
+#saved summary in csv file 'Core_WSC_shared_taxa_diff_levels_summary.csv'
+# core_sum <- read.csv(file.choose(), sep = ";")
+# head(core_sum)
+# summary(core_sum$System_Comparison)
+# ggplot(subset(core_sum, Tax_level%in%c("ASV", "Genus", "Phylum") & 
+#                       System_Comparison%in%c("WE_C", "WD_C")), 
+#              aes(x=factor(System_Comparison), y=Percent_shared2)) +
+#   facet_wrap(~factor(Tax_level, levels = level_order)) +
+#   geom_col() +
+#   labs(y= "% Shared taxa", x = "Comparison between populations") +
+#   theme_bw() +
+#   theme(axis.text=element_text(size=16), axis.title=element_text(size=16), 
+#         title = element_text(size=16),
+#         strip.text = element_text(size=16)) +
+#   scale_x_discrete(labels=c( "WE_C"="W-C (tog)", "WD_C"="W-C (sep)"))
+
+```
+
+Bootstrap subsampling routine for estimating proportions of shared taxa between groups
+
+```{r cache=TRUE, warning=FALSE}
+
+#add ASV column to tax_table
+taxtab <- as.data.frame(tax_table(ps.WSC.ra))
+taxtab$ASV <- rownames(taxtab)
+head(taxtab)
+ps.WSC.ra <- phyloseq(sample_data(sample_data(ps.WSC.ra)),
+                      tax_table(as.matrix(taxtab)),
+                      otu_table(otu_table(ps.WSC.ra)),
+                      refseq(refseq(ps.WSC.ra)))
+colnames(tax_table(ps.WSC.ra))
+
+tax_levels <- c("Phylum", "Order", "Genus", "ASV")
+
+#create df to store results
+subsample_iteration_dat <- data.frame(Iteration=NA, Ncommon=NA, NunqW=NA, NunqC=NA, NunqS=NA,
+                                      NsharedWC=NA, NsharedWS=NA, NsharedSC=NA, Ntotal=NA, taxrank=NA)
+subsample_iteration_dat.all <- list()
+
+nrep <- 1000
+
+for(j in 1:length(tax_levels)) { 
+ 
+   phy_glom <- tax_glom(ps.WSC.ra, taxrank = tax_levels[j])
+  
+    for(i in 1:nrep) {
+      #select random samples for each habitat
+      sample_sub <- as.data.frame(sample_data(phy_glom) %>% 
+                                    group_by(System) %>% 
+                                    sample_n(253))
+      rownames(sample_sub) <- sample_sub$Sequence_sample_code
+      temp.ps <- phyloseq(otu_table(otu_table(phy_glom)), 
+                          tax_table(tax_table(phy_glom)),
+                          sample_data(sample_sub))
+      temp.ps <- prune_taxa(taxa_sums(temp.ps) > 0,
+                            temp.ps)
+      ntax <- ntaxa(temp.ps)
+      #subset phyloseq objects per system and get list of ASVs present
+      phy_sil <- subset_samples(temp.ps, 
+                                System=="Silwood")
+      phy_sil <- prune_taxa(taxa_sums(phy_sil) > 0,
+                                      phy_sil)
+      Sil_list <- taxa_names(phy_sil)
+      phy_wyt <- subset_samples(temp.ps, 
+                                System=="Wytham")
+      phy_wyt <- prune_taxa(taxa_sums(phy_wyt) > 0, 
+                                     phy_wyt)
+      Wyt_list <- taxa_names(phy_wyt) 
+      phy_col <- subset_samples(temp.ps, 
+                                System=="Colony")
+      phy_col <- prune_taxa(taxa_sums(phy_col) > 0, 
+                                   phy_col)
+      Col_list <- taxa_names(phy_col) 
+      #calculate the number of shared/unique ASVs
+      common <- (length(intersect(intersect(Col_list, Wyt_list), Sil_list))/ntax)
+      unqW <- (length(setdiff(setdiff(Wyt_list, Col_list),Sil_list))/ntax) 
+      unqC <- (length(setdiff(setdiff(Col_list, Wyt_list),Sil_list))/ntax) 
+      unqS <- (length(setdiff(setdiff(Sil_list, Wyt_list),Col_list))/ntax) 
+      shared_WC <- (length(setdiff(intersect(Wyt_list, Col_list), common))/ntax) 
+      shared_WS <- (length(setdiff(intersect(Wyt_list, Sil_list), common))/ntax)
+      shared_SC <- (length(setdiff(intersect(Sil_list, Col_list), common))/ntax)
+      #store results in df
+      subsample_iteration_dat[i, 1] <- i
+      subsample_iteration_dat[i, 2] <- common
+      subsample_iteration_dat[i, 3] <- unqW
+      subsample_iteration_dat[i, 4] <- unqC
+      subsample_iteration_dat[i, 5] <- unqS
+      subsample_iteration_dat[i, 6] <- shared_WC
+      subsample_iteration_dat[i, 7] <- shared_WS
+      subsample_iteration_dat[i, 8] <- shared_SC
+      subsample_iteration_dat[i, 9] <- ntax
+      subsample_iteration_dat[i, 10] <- j
+      
+    }
+   
+   subsample_iteration_dat.all[[j]] <- subsample_iteration_dat
+   
+}
+
+str(subsample_iteration_dat.all)
+subsample_iteration_df <- bind_rows(subsample_iteration_dat.all, .id = "column_label")
+head(subsample_iteration_df)
+#replace taxrank numbers with the actual taxrank
+subsample_iteration_df$taxrank[subsample_iteration_df$taxrank==1] <- "Phylum"
+subsample_iteration_df$taxrank[subsample_iteration_df$taxrank==2] <- "Order"
+subsample_iteration_df$taxrank[subsample_iteration_df$taxrank==3] <- "Genus"
+subsample_iteration_df$taxrank[subsample_iteration_df$taxrank==4] <- "ASV"
+
+subsample_iteration_dat_melt <- melt(subsample_iteration_df[,c(3:9,11)], id.vars="taxrank")
+head(subsample_iteration_dat_melt)
+colnames(subsample_iteration_dat_melt) <- c("Taxrank", "Community_subset", "prop_taxa")
+
+mu <- ddply(subsample_iteration_dat_melt, c("Taxrank","Community_subset"), summarise,
+            grp.mean=mean(prop_taxa),
+            grp.sd=sd(prop_taxa),
+            U_CI = grp.mean + 1.96*(grp.sd/sqrt(1000)),
+            L_CI = grp.mean - 1.96*(grp.sd/sqrt(1000))
+)
+head(mu)
+mu$CI <- mu$U_CI - mu$grp.mean
+mu
+
+levels(subsample_iteration_dat_melt$Community_subset)
+subsample_iteration_dat_melt$Community_subset<-factor(subsample_iteration_dat_melt$Community_subset,
+                                                      level_order <- c("NunqW","NunqC" , "NunqS",
+                                                                       "Ncommon","NsharedWC",
+                                                                       "NsharedWS", "NsharedSC"))
+
+plot_bootstrap <- ggplot(subsample_iteration_dat_melt, 
+                aes(x=prop_taxa, group=Community_subset)) + 
+  geom_density() +   
+  geom_vline(data=mu, aes(xintercept=grp.mean,color=Taxrank),
+             linetype="dashed") +
+  facet_grid(Community_subset ~ Taxrank, 
+             scales = "free", drop=T) +
+  theme_bw() +
+  geom_rect(data=mu, aes(x=NULL, y=NULL,xmin = L_CI, xmax = U_CI,
+                      ymin = -Inf, ymax = Inf),
+         fill = "lightgrey", alpha=0.5) +
+  theme(legend.position = "none",
+        axis.text = element_text(size=20),
+        axis.title = element_text(size=24),
+        strip.text = element_text(size=22)) +
+  xlab("Proportion of shared taxa (/total)") + 
+  ylab("Bootstrap density estimate")
+
+plot_bootstrap
+
+#ggsave('WCS_bootstrap_est_common_unique_subsets_density_plot.pdf',plot_bootstrap, width=20, height=20)
+
+```
+Pairwise Jaccard distances (% shared taxa) between W-S-C at the sample-level
+```{r cache=TRUE}
+
+levels(sample_data(ps.WSC.ra)$Mouse.ID)[levels(sample_data(ps.WSC.ra)$Mouse.ID)==''] <- NA
+ps.WSC.ra.known.ind <- subset_samples(ps.WSC.ra, !is.na(Mouse.ID))
+ps.WSC.ra.known.ind <- prune_taxa(taxa_sums(ps.WSC.ra.known.ind) > 0, ps.WSC.ra.known.ind)
+#ps.WSC.ra.known.ind
+D<- phyloseq::distance(ps.WSC.ra.known.ind, method = "jaccard", type = "samples")
+D <- as.matrix(D)
+D_melt <- melt(D)
+D_melt$Sample_pair <- paste(D_melt$Var1, D_melt$Var2, sep="-")
+M <- as(sample_data(ps.WSC.ra.known.ind), 'data.frame')
+
+colnames(D_melt)[1] <- "Sequence_sample_code"
+D_melt$system.A <- "NA"
+D_melt$system.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"System"] 
+D_melt$ID.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Mouse.ID"] 
+colnames(D_melt)[1] <- "Var1"
+colnames(D_melt)[2] <- "Sequence_sample_code"
+D_melt$system.B <- "NA"
+D_melt$system.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"System"]
+D_melt$ID.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Mouse.ID"] 
+colnames(D_melt)[2] <- "Var2"
+
+D_melt <- D_melt[D_melt$Var1!=D_melt$Var2, ]#remove pairwise comparison between same samples
+head(D_melt)
+
+#keep only pairwise comparisons between different systems (w-c)
+D_melt_diff <- D_melt[D_melt$system.A!=D_melt$system.B, ]
+D_melt_w <- D_melt_diff[D_melt_diff$system.A=="Wytham", ]#w-c/s
+D_melt_wc <- D_melt_w[D_melt_w$system.B=="Colony", ]#w-c
+
+#keep only pairwise comparison between same system (different mice)
+D_melt_same <- D_melt[D_melt$system.A==D_melt$system.B, ]
+D_melt_same <- D_melt_same[D_melt_same$ID.A!=D_melt_same$ID.B, ]
+D_melt_ww <- D_melt_same[D_melt_same$system.A=="Wytham", ]
+D_melt_cc <- D_melt_same[D_melt_same$system.A=="Colony", ]
+D_melt_ss <- D_melt_same[D_melt_same$system.A=="Silwood", ]
+
+D_melt_wc$Comparison <- "Wytham-Colony"
+D_melt_ww$Comparison <- "Wytham-Wytham"
+D_melt_cc$Comparison <- "Colony-Colony"
+D_melt_ss$Comparison <- "Silwood-Silwood"
+
+#average proportion of shared ASVs between samples (mean Jdist)
+1- mean(D_melt_ww$value) 
+1- mean(D_melt_cc$value) 
+1- mean(D_melt_ss$value) 
+#average proportion of shared ASVs between wytham and colony samples
+1- mean(D_melt_wc$value)
+
+```
+Taxonomic distributions of unique/shared subsets
+
+```{r cache=TRUE}
+
+#Common SV subset
+ps.WSC.ra_commonSVsub <- subset_taxa(ps.WSC.ra, taxa_names(ps.WSC.ra)%in%common_ASVs_WC)
+ps.WSC.ra_commonSVsub <- prune_samples(sample_sums(ps.WSC.ra_commonSVsub)>0 , ps.WSC.ra_commonSVsub)
+#Experiment - unique SV subset
+ps.WSC.ra_unique_SVs <- subset_taxa(ps.WSC.ra, !(taxa_names(ps.WSC.ra)%in%common_ASVs_WC))
+ps.WSC.ra_exp_unique_SVs <- subset_samples(ps.WSC.ra_unique_SVs, System=="Colony")
+ps.WSC.ra_exp_unique_SVs <- prune_taxa(taxa_sums(ps.WSC.ra_exp_unique_SVs)>0, ps.WSC.ra_exp_unique_SVs)
+ps.WSC.ra_exp_unique_SVs <- prune_samples(sample_sums(ps.WSC.ra_exp_unique_SVs)>0 , ps.WSC.ra_exp_unique_SVs) 
+#Wytham - unique SV subset
+ps.WSC.ra_wyt_unique_SVs <- subset_samples(ps.WSC.ra_unique_SVs, System=="Wytham")
+ps.WSC.ra_wyt_unique_SVs <- prune_taxa(taxa_sums(ps.WSC.ra_wyt_unique_SVs)>0, ps.WSC.ra_wyt_unique_SVs)
+ps.WSC.ra_wyt_unique_SVs <- prune_samples(sample_sums(ps.WSC.ra_wyt_unique_SVs)>0 , ps.WSC.ra_wyt_unique_SVs) 
+#Experiment- All
+ps.WSC.ra_exp_all <- subset_samples(ps.WSC.ra, System=="Colony")
+ps.WSC.ra_exp_all <- prune_taxa(taxa_sums(ps.WSC.ra_exp_all)>0, ps.WSC.ra_exp_all)
+ps.WSC.ra_exp_all <- prune_samples(sample_sums(ps.WSC.ra_exp_all)>0 , ps.WSC.ra_exp_all) 
+#Wytham- All
+ps.WSC.ra_wyt_all <- subset_samples(ps.WSC.ra, System=="Wytham")
+ps.WSC.ra_wyt_all <- prune_taxa(taxa_sums(ps.WSC.ra_wyt_all)>0, ps.WSC.ra_wyt_all)
+ps.WSC.ra_wyt_all <- prune_samples(sample_sums(ps.WSC.ra_wyt_all)>0 , ps.WSC.ra_wyt_all) 
+
+##plot the %ASVs belonging to different families (/other taxonomic levels) in 
+#different subsets of data; all/unique/common for wild and colony
+#All SVs - captive
+all_SV_taxtab_exp <- as.data.frame(tax_table(ps.WSC.ra_exp_all))
+allSV_fam_exp <- as.data.frame(summary(as.factor(all_SV_taxtab_exp$Family)))
+allSV_fam_exp$Family <-rownames(allSV_fam_exp)
+allSV_fam_exp$SV_Group <- 'Exp_All'
+colnames(allSV_fam_exp) <- c("SV_total", "Family", "SV_Group")
+#allSV_fam_exp
+#All SVs - wild
+all_SV_taxtab_wyt <- as.data.frame(tax_table(ps.WSC.ra_wyt_all))
+allSV_fam_wyt <- as.data.frame(summary(as.factor(all_SV_taxtab_wyt$Family)))
+allSV_fam_wyt$Family <-rownames(allSV_fam_wyt)
+allSV_fam_wyt$SV_Group <- 'Wyt_All'
+colnames(allSV_fam_wyt) <- c("SV_total", "Family", "SV_Group")
+#allSV_fam_wyt
+##captive- unique SVs
+unique_captive_SV_taxtab <- as.data.frame(tax_table(ps.WSC.ra_exp_unique_SVs))
+unique_captive_SV_fam <- as.data.frame(summary(as.factor(unique_captive_SV_taxtab$Family)))
+unique_captive_SV_fam$Family <- rownames(unique_captive_SV_fam)
+unique_captive_SV_fam$SV_Group <- 'Unique_captive'
+colnames(unique_captive_SV_fam) <- c("SV_total", "Family", "SV_Group")
+#unique_captive_SV_fam
+#wild - unique SVs
+unique_wild_SV_taxtab <- as.data.frame(tax_table(ps.WSC.ra_wyt_unique_SVs))
+unique_wild_SV_fam <- as.data.frame(summary(as.factor(unique_wild_SV_taxtab$Family)))
+unique_wild_SV_fam$Family <- rownames(unique_wild_SV_fam)
+unique_wild_SV_fam$SV_Group <- 'Unique_wild'
+colnames(unique_wild_SV_fam) <- c("SV_total", "Family", "SV_Group")
+#unique_wild_SV_fam
+#common SVs
+common_SV_taxtab <- as.data.frame(tax_table(ps.WSC.ra_commonSVsub))
+common_SV_fam <- as.data.frame(summary(as.factor(common_SV_taxtab$Family)))
+common_SV_fam$Family <- rownames(common_SV_fam)
+common_SV_fam$SV_Group <- 'Common'
+colnames(common_SV_fam) <- c("SV_total", "Family", "SV_Group")
+#common_SV_fam
+
+#combine to get no. SVs in each family, split into all/unique/common
+SV_fam_dat <- rbind( unique_wild_SV_fam, allSV_fam_wyt, common_SV_fam, allSV_fam_exp, unique_captive_SV_fam)
+SV_fam_dat <- arrange(SV_fam_dat, desc(SV_total))
+all_fam_list <- SV_fam_dat$Family
+head(all_fam_list, n=50)
+#top10 most abundant families are; 
+keep_fam_list <- c("Lachnospiraceae", "Ruminococcaceae", "Bacteroidales_S24-7_group", "Bifidobacteriaceae" ,
+                   "Coriobacteriaceae" , "Deferribacteraceae","Rikenellaceae", "Lactobacillaceae", 
+                   "Desulfovibrionaceae",  "Prevotellaceae", "Enterococcaceae")
+combine_fam_list <- setdiff(all_fam_list, keep_fam_list)
+#combine_fam_list
+#group the rest of the families into 'other' category for plotting
+SV_fam_dat$Family <- SV_fam_dat$Family %>% fct_collapse(Other = combine_fam_list)
+SV_fam_sum <-  ddply(SV_fam_dat, c( "Family", "SV_Group"), summarise,
+                     N   = sum(SV_total))
+SV_fam_sum$Family <- factor(SV_fam_sum$Family, 
+                            levels =c("Bacteroidales_S24-7_group","Bifidobacteriaceae",
+                                      "Coriobacteriaceae", "Deferribacteraceae",
+                                      "Desulfovibrionaceae", "Enterococcaceae",
+                                      "Lachnospiraceae", "Lactobacillaceae", "Prevotellaceae" ,
+                                      "Rikenellaceae", "Ruminococcaceae", "Other"))
+SV_fam_sum$SV_Group <- as.factor(SV_fam_sum$SV_Group)
+
+#plot barchart of SVs in each group
+#number of SVs in each group: 
+temp <- data.frame(x=c("Unique_wild", "Wyt_All", "Common","Exp_All", "Unique_captive" ), 
+                   y=c(1.02, 1.02, 1.02, 1.02, 1.02), 
+                   size = c("n=754", "n=1574", "n=820", "n=863", "n=43"))
+
+level_order <- c("Unique_wild", "Wyt_All", "Common", "Exp_All", "Unique_captive")
+plotbar_SVs<- ggplot(SV_fam_sum, aes( factor(x=SV_Group, levels = level_order), y=N))  + 
+  geom_bar(aes(fill=Family), position='fill', stat="identity") +
+  geom_text(data=temp, size=4,aes(x=x, y=y ,label=as.factor(size))) +
+  labs(y= "Proportion of ASVs", x = "ASV subset") +
+  theme_bw() +
+  theme(axis.text=element_text(size=12), axis.title=element_text(size=12), 
+        title = element_text(size=12), legend.text = element_text(size=12)) +
+  scale_x_discrete(labels=c( "Unique_wild" = "Unique to Wytham", "Wyt_All"="All Wytham",
+                             "Common" = "Shared",
+                             "Exp_All" = "All Colony", "Unique_captive" = "Unique to Colony")) +
+  scale_fill_brewer(palette = "Paired")
+plotbar_SVs
+
+```
+
+##### Section 4: Core microbiomes
+
+##Deciding a 'core' threshold in Wytham and Silwood
+```{r cache=TRUE}
+library(phyloseq)
+library(ggplot2)
+library(forcats)
+library(reshape2)
+library(plyr) ; library(dplyr)
+library(compositions)
+library(microbiome)
+library(RColorBrewer)
+
+ps.wyt.ra <- transform_sample_counts(ps.wyt.comb, function(x) x/sum(x))
+ps.wyt.ra <- subset_samples(ps.wyt.ra, Species.x=="AS" & Grid=="Main")
+ps.wyt.ra <- prune_taxa(taxa_sums(ps.wyt.ra) > 0, ps.wyt.ra)
+ps.sil.ra <- transform_sample_counts(ps.sil.comb, function(x) x/sum(x))
+
+det <- c(0, 0.1, 0.5, 2, 5, 20)/100
+prevalences <- seq(0.1, 1, 0.1)
+# det <- c( 0.001, 0.01, 0.05, 0.1, 0.3, 1, 2, 3.5,10)/100
+# prevalences <- c(40,50,60,70,80,90,100)
+
+colourCount = length(prevalences)
+getPalette = colorRampPalette(brewer.pal(7, "Greys"))
+
+#Wytham
+plot_core(ps.wyt.ra, prevalences = prevalences, detections = det, plot.type = "lineplot") + 
+  xlab("Relative Abundance (%)") +
+  geom_point() +
+  theme_bw() +
+  geom_line(size=1) + ggtitle("") +
+  scale_fill_manual(values = getPalette(colourCount)) +
+  theme(axis.title = element_text(size=14), axis.text = element_text(size=12), 
+        legend.text = element_text(size=12), legend.title = element_text(size=14))
+#Silwood
+plot_core(ps.sil.ra, prevalences = prevalences, detections = det, plot.type = "lineplot") + 
+  xlab("Relative Abundance (%)") +
+  geom_point() +
+  theme_bw() +
+  geom_line(size=1) + ggtitle("") +
+  scale_fill_manual(values = getPalette(colourCount)) +
+  theme(axis.title = element_text(size=14), axis.text = element_text(size=12), 
+        legend.text = element_text(size=12), legend.title = element_text(size=14))
+
+
+#subset phyloseq object to just the core taxa
+#removes any OTUs that weren't present in at least than 60% samples with a relative abudance of >0.1%
+ps.wyt.core <- core(ps.wyt.ra, detection = 0.001, prevalence = 0.6)
+#ps.wyt.core 
+#tax_table(ps.wyt.core)
+
+ps.sil.core <- core(ps.sil.ra, detection = 0.001, prevalence = 0.6)
+#ps.sil.core 
+#tax_table(ps.sil.core)
+
+#get taxa names of core members
+core.taxa <- as.list(taxa_names(ps.wyt.core))
+core.taxa.sil <- as.list(taxa(ps.sil.core))
+
+```
+
+##Relationship between ASV prevalence and persistence
+
+#Wytham
+```{r cache=TRUE, warning=FALSE}
+
+##convert to presence/absence
+ps.wyt.bin <- transform_sample_counts(ps.wyt.ra, function(x) 1*(x>0)) 
+
+####ASV persistence over time within individuals
+#pick individuals caught 3 or more times 
+colnames(sample_data(ps.wyt.bin))[colnames(sample_data(ps.wyt.bin))=="XPIT_tag"] <- "Mouse.ID"
+physeq_met <- as(sample_data(ps.wyt.bin), 'data.frame')
+levels(sample_data(ps.wyt.bin)$Mouse.ID)[levels(sample_data(ps.wyt.bin)$Mouse.ID)==''] <- NA
+ps.wyt.bin2 <- subset_samples(ps.wyt.bin, !is.na(Mouse.ID))
+mouse_recaps <- as.data.frame(summary(as.factor(sample_data(ps.wyt.bin2)$Mouse.ID), maxsum = 300)) 
+mouse_recaps_multi <- subset(mouse_recaps, summary(as.factor(sample_data(ps.wyt.bin2)$Mouse.ID), maxsum = 300)>=3 ) 
+#mean(mouse_recaps_multi$`summary(as.factor(sample_data(ps.wyt.bin2)$Mouse.ID), maxsum = 300)`)
+#sd(mouse_recaps_multi$`summary(as.factor(sample_data(ps.wyt.bin2)$Mouse.ID), maxsum = 300)`)
+mouse_recap_list <- as.list(rownames(mouse_recaps_multi))
+ps.wyt.recaps <- subset_samples(ps.wyt.bin, Mouse.ID%in%mouse_recap_list)
+sample_data(ps.wyt.recaps)$Mouse.ID <- as.factor(sample_data(ps.wyt.recaps)$Mouse.ID)
+
+recaps <- levels(sample_data(ps.wyt.recaps)$Mouse.ID)
+ASV_names <- taxa_names(ps.wyt.recaps)
+#length(unique(sample_data(ps.wyt.recaps)$Mouse.ID))
+
+core.out.all <- data.frame(Mouse.no=NA, ASV_name=NA,  Persistence=NA, N_recaps=NA)
+core.out.all.out <- list()
+
+for(i in 1:length(unique(sample_data(ps.wyt.recaps)$Mouse.ID))) { 
+  
+  temp <- prune_samples(sample_data(ps.wyt.recaps)$Mouse.ID == recaps[i], ps.wyt.recaps)       #subset phyloseq object to one mouse
+  for(j in 1:length(taxa_names(ps.wyt.recaps))) {
+    temp2 <- subset_taxa(temp, taxa_names(ps.wyt.recaps)==ASV_names[j])#subset to each ASV
+    prevalence <- taxa_sums(temp2)/nsamples(temp2)
+    nsamp <- nsamples(temp2)
+    core.out.all[j, 1] <- i
+    core.out.all[j, 2] <- j
+    core.out.all[j, 3] <- prevalence
+    core.out.all[j, 4] <- nsamp
+  }
+  core.out.all.out[[i]] <- core.out.all
+  
+}
+
+core.out.df.wyt <- bind_rows(core.out.all.out, .id = "column_label")
+#summary(core.out.df.wyt) #now need to add actual Mouse.IDs and ASV names instead of their position in the lists
+recaps <- as.data.frame(recaps)
+recaps <- cbind(rownames(recaps), recaps)
+colnames(recaps) <- c("Mouse.no", "Mouse.ID")
+#recaps
+core.out.df.merge.wyt <- merge(core.out.df.wyt, recaps, by="Mouse.no", all.x = T)
+#head(core.out.df.merge.wyt)
+core.out.df.merge.wyt$ASV_name <- paste0("ASV", core.out.df.merge.wyt$ASV_name)
+#not the correct ASV name, just the order in which they were sampled
+
+#now get average persistence for each ASV acorss all mice
+ASV_ave_pers.wyt <-  ddply(core.out.df.merge.wyt, c("ASV_name"), summarise,
+                       N_mice   = length(Persistence),
+                       mean_pers = mean(Persistence) ,
+                       sd_pers  = sd(Persistence),
+                       se_pers  = sd_pers / sqrt(N_mice))
+#head(ASV_ave_pers.wyt)
+
+####ASV prevalence across random samples over 100 iterations
+ps.wyt.bin <- subset_samples(ps.wyt.bin, Mouse.ID!="NA")
+#ps.wyt.bin 
+
+core.out.all <- data.frame(Iteration=NA, ASV_name=NA,  Prevalence=NA)
+core.out.all.out <- list()
+nrep <- 100
+
+for(i in 1:nrep) { 
+  
+  temp <- as.data.frame(sample_data(ps.wyt.bin) %>% group_by(Mouse.ID) %>% sample_n(1))      #subset phyloseq object to one randomly selected sample per mouse
+  rownames(temp) <- temp$Sequence_sample_code
+  temp.ps <- phyloseq(otu_table(otu_table(ps.wyt.bin)), tax_table(tax_table(ps.wyt.bin)), sample_data(temp)) #make new ps object from random subset
+  for(j in 1:length(taxa_names(ps.wyt.bin))) {
+    temp2 <- subset_taxa(temp.ps, taxa_names(ps.wyt.bin)==ASV_names[j]) #subset to each ASV
+    prevalence <- taxa_sums(temp2)/nsamples(temp2)
+    core.out.all[j, 1] <- i
+    core.out.all[j, 2] <- j
+    core.out.all[j, 3] <- prevalence
+  }
+  core.out.all.out[[i]] <- core.out.all
+  
+}
+
+core.out.df.wyt <- bind_rows(core.out.all.out, .id = "column_label")
+summary(core.out.df.wyt) #now need to add actual Mouse.IDs and ASV names instead of their position in the lists
+core.out.df.wyt$ASV_name <- paste0("ASV", core.out.df.wyt$ASV_name)
+
+#now get average prevalence for each ASV acorss all mice
+ASV_ave_prev_rand.wyt <-  ddply(core.out.df.wyt, c("ASV_name"), summarise,
+                       N_samp   = length(Prevalence),
+                       mean_prev = mean(Prevalence) ,
+                       sd_prev  = sd(Prevalence),
+                       se_prev  = sd_prev / sqrt(N_samp))
+```
+#Silwood
+```{r cache=TRUE}
+
+ps.sil.bin <- transform_sample_counts(ps.sil.ra, function(x) 1*(x>0)) #convert to presence/absence
+
+###ASV persistence within individuals
+physeq_met <- as(sample_data(ps.sil.ra), 'data.frame')
+#colnames(physeq_met)
+levels(sample_data(ps.sil.ra)$ID)[levels(sample_data(ps.sil.ra)$ID)==''] <- NA
+ps.sil2 <- subset_samples(ps.sil.ra, !is.na(ID))
+#ps.sil2 
+mouse_recaps <- as.data.frame(summary(as.factor(sample_data(ps.sil2)$ID), maxsum = 300)) 
+mouse_recaps_multi <- subset(mouse_recaps, summary(as.factor(sample_data(ps.sil2)$ID), maxsum = 300)>=3 ) 
+#mean(mouse_recaps_multi$`summary(as.factor(sample_data(ps.sil2)$ID), maxsum = 300)`)
+#sd(mouse_recaps_multi$`summary(as.factor(sample_data(ps.sil2)$ID), maxsum = 300)`)
+mouse_recap_list <- as.list(rownames(mouse_recaps_multi))
+#mouse_recap_list
+ps.sil.recaps <- subset_samples(ps.sil.ra, ID%in%mouse_recap_list) 
+ps.sil.recaps <- transform_sample_counts(ps.sil.recaps, function(x) 1*(x>0))
+#summary(sample_data(ps.sil.recaps)$ID)
+sample_data(ps.sil.recaps)$ID <- as.factor(sample_data(ps.sil.recaps)$ID)
+recaps <- levels(sample_data(ps.sil.recaps)$ID)
+#length(unique(sample_data(ps.sil.recaps)$ID))
+ASV_names <- taxa_names(ps.sil.recaps)
+
+core.out.all <- data.frame(Mouse.no=NA, ASV_name=NA,  Persistence=NA, N_recaps=NA)
+core.out.all.out <- list()
+
+for(i in 1:length(unique(sample_data(ps.sil.recaps)$ID))) { 
+
+  temp <- prune_samples(sample_data(ps.sil.recaps)$ID == recaps[i], ps.sil.recaps)#subset phyloseq object to one mouse
+  for(j in 1:length(taxa_names(ps.sil.recaps))) {
+    temp2 <- subset_taxa(temp, taxa_names(ps.sil.recaps)==ASV_names[j])#subset to each ASV
+    prevalence <- taxa_sums(temp2)/nsamples(temp2)
+    nsamp <- nsamples(temp2)
+    core.out.all[j, 1] <- i
+    core.out.all[j, 2] <- j
+    core.out.all[j, 3] <- prevalence
+    core.out.all[j, 4] <- nsamp
+  }
+  core.out.all.out[[i]] <- core.out.all
+  
+}
+#str(core.out.all.out)
+core.out.df <- bind_rows(core.out.all.out, .id = "column_label")
+
+#summary(core.out.df) #now need to add actual Mouse.IDs and ASV names instead of their position in the lists
+recaps <- as.data.frame(recaps)
+recaps <- cbind(rownames(recaps), recaps)
+colnames(recaps) <- c("Mouse.no", "Mouse.ID")
+core.out.df.merge.sil <- merge(core.out.df, recaps, by="Mouse.no", all.x = T)
+core.out.df.merge.sil$ASV_name <- paste0("ASV", core.out.df.merge.sil$ASV_name)#not the correct ASV name, just the order in which they were sampled
+
+ASV_ave_pers.sil <-  ddply(core.out.df.merge.sil, c("ASV_name"), summarise,
+                           N_mice   = length(Persistence),
+                           mean_pers = mean(Persistence) ,
+                           sd_pers  = sd(Persistence),
+                           se_pers  = sd_pers / sqrt(N_mice))
+head(ASV_ave_pers.sil)
+
+####ASV prevalence across random samples over 100 iterations
+core.out.all <- data.frame(Iteration=NA, ASV_name=NA,  Prevalence=NA)
+core.out.all.out <- list()
+nrep <- 100
+
+for(i in 1:nrep) { 
+  
+  temp <- as.data.frame(sample_data(ps.sil.bin) %>% group_by(ID) %>% sample_n(1))      #subset phyloseq object to one randomly selected sample per mouse
+  rownames(temp) <- temp$Sequence_sample_code
+  temp.ps <- phyloseq(otu_table(otu_table(ps.sil.bin)), tax_table(tax_table(ps.sil.bin)), sample_data(temp)) #make new ps object from random subset
+  for(j in 1:length(taxa_names(ps.sil.bin))) {
+    temp2 <- subset_taxa(temp.ps, taxa_names(ps.sil.bin)==ASV_names[j]) #subset to each ASV
+    prevalence <- taxa_sums(temp2)/nsamples(temp2)
+    core.out.all[j, 1] <- i
+    core.out.all[j, 2] <- j
+    core.out.all[j, 3] <- prevalence
+  }
+  core.out.all.out[[i]] <- core.out.all
+  
+}
+#str(core.out.all.out)
+
+core.out.df.sil <- bind_rows(core.out.all.out, .id = "column_label")
+
+#summary(core.out.df.sil) #now need to add actual Mouse.IDs and ASV names instead of their position in the lists
+core.out.df.sil$ASV_name <- paste0("ASV", core.out.df.sil$ASV_name)
+
+ASV_ave_prev_rand.sil <-  ddply(core.out.df.sil, c("ASV_name"), summarise,
+                                N_samp   = length(Prevalence),
+                                mean_prev = mean(Prevalence) ,
+                                sd_prev  = sd(Prevalence),
+                                se_prev  = sd_prev / sqrt(N_samp))
+head(ASV_ave_prev_rand.sil)
+```
+##Plot persistence vs. prevalence in Wytham and Silwood
+```{r cache=TRUE}
+
+ASV_ave_pers_prev_comb.wyt <- merge(ASV_ave_pers.wyt, ASV_ave_prev_rand.wyt, by="ASV_name")
+ASV_ave_pers_prev_comb.wyt$Population <- "Wytham"
+ASV_ave_pers_prev_comb.sil <- merge(ASV_ave_pers.sil, ASV_ave_prev_rand.sil, by="ASV_name")
+ASV_ave_pers_prev_comb.sil$Population <- "Silwood"
+
+#add correct ASV names
+### Wytham
+ASV_names <- taxa_names(ps.wyt.ra)
+ASV_names <- as.data.frame(ASV_names)
+#head(ASV_names)
+#tail(ASV_names)
+ASV_names <- cbind(rownames(ASV_names), ASV_names)
+colnames(ASV_names) <- c("ASV_name", "ASV_name_true")
+ASV_names$ASV_name <- paste0("ASV", ASV_names$ASV_name)
+ASV_ave_pers_prev_comb.wyt$ASV_name_true <- ASV_names$ASV_name_true[match(ASV_ave_pers_prev_comb.wyt$ASV_name, ASV_names$ASV_name)]
+#head(ASV_ave_pers_prev_comb.wyt)
+### Silwood
+ASV_names <- taxa_names(ps.sil.ra)
+ASV_names <- as.data.frame(ASV_names)
+#head(ASV_names)
+#tail(ASV_names)
+ASV_names <- cbind(rownames(ASV_names), ASV_names)
+colnames(ASV_names) <- c("ASV_name", "ASV_name_true")
+ASV_names$ASV_name <- paste0("ASV", ASV_names$ASV_name)
+ASV_ave_pers_prev_comb.sil$ASV_name_true <- ASV_names$ASV_name_true[match(ASV_ave_pers_prev_comb.sil$ASV_name, ASV_names$ASV_name)]
+#head(ASV_ave_pers_prev_comb.sil)
+
+### now add taxonomy of ASVs
+tax_tab <- cbind(rownames(tax_table(ps.wyt.ra)), tax_table(ps.wyt.ra)[,c(3,4,5)])
+colnames(tax_tab) <- c("ASV_name_true", "Class", "Order", "Family")
+tax_tab <- as.data.frame(tax_tab)
+ASV_core_tax.wyt <- merge(ASV_ave_pers_prev_comb.wyt, tax_tab, by="ASV_name_true", all.x = T)
+tax_tab <- cbind(rownames(tax_table(ps.sil.ra)), tax_table(ps.sil.ra)[,c(3,4,5)])
+colnames(tax_tab) <- c("ASV_name_true", "Class", "Order", "Family")
+tax_tab <- as.data.frame(tax_tab)
+ASV_core_tax.sil <- merge(ASV_ave_pers_prev_comb.sil, tax_tab, by="ASV_name_true", all.x = T)
+
+#combine wytham and silwood data to make one plot, facet by population
+ASV_core_tax_comb <- rbind(ASV_core_tax.wyt, ASV_core_tax.sil)
+ASV_core_tax_comb$Population <- as.factor(ASV_core_tax_comb$Population)
+
+all_tax_list <- as.list(unique(as.character(ASV_core_tax_comb$Order)))
+keep_ord_list <- c("Clostridiales", "Bacteroidales", "Lactobacillales", "Coriobacteriales",  "Desulfovibrionales",
+                  "Enterobacteriales",  "Rickettsiales")
+combine_ord_list <- setdiff(all_tax_list, keep_ord_list)
+ASV_core_tax_comb$Order <- ASV_core_tax_comb$Order %>% fct_collapse(Other = combine_ord_list)
+
+ASV_core_tax_comb$Order <- as.character(ASV_core_tax_comb$Order)
+ASV_core_tax_comb$Order[is.na(ASV_core_tax_comb$Order)] <- "Other"
+ASV_core_tax_comb$Order <- as.factor(ASV_core_tax_comb$Order)
+level_order <- c( "Bacteroidales", "Bifidobacteriales", "Clostridiales", "Coriobacteriales",
+                 "Desulfovibrionales", "Enterobacteriales", "Lactobacillales", 
+                 "Rickettsiales", "Other")
+
+ASV_core_tax_comb$Order <- factor(ASV_core_tax_comb$Order, ordered = F, levels = level_order)
+ASV_core_tax_comb$Population <- factor(ASV_core_tax_comb$Population, ordered = F, levels = c("Wytham", "Silwood"))
+
+ggplot(ASV_core_tax_comb, aes(x=mean_prev, y=mean_pers, group=Order)) +
+  facet_wrap(~Population) +
+  geom_point(aes(colour=Order)) +
+  geom_abline(slope = 1, intercept = 0, linetype= "dashed") +
+  theme_bw() +
+  theme(axis.text = element_text(size=12), axis.title = element_text(size=14), legend.text = element_text(size=12),
+        legend.title = element_text(size=14), strip.text = element_text(size=14)) +
+  xlab("Mean prevalence across individuals") +
+  ylab("Mean persistence within individuals") +
+  scale_color_brewer(palette = "Paired")
+
+```
+##Taxonomy along the core persistence/prevalence axis
+```{r cache=TRUE}
+
+#ASV_core_tax.wyt
+#subset top right quadrant to look at taxonomic distribution compared to other 3 quadrants/ all
+top_right <- subset(ASV_core_tax.wyt, mean_pers>=0.5 & mean_prev>=0.5) #77 obs
+bottom_3 <- subset(ASV_core_tax.wyt, mean_pers<0.5 & mean_prev<0.5 | mean_pers>0.5 & mean_prev<0.5 | mean_pers<0.5 & mean_prev>0.5)
+#summarise taxonomy for each subset and all to then combine for graph
+top_right_order_sum <- as.data.frame(summary(as.factor(top_right$Order)))
+top_right_order_sum <- cbind(rownames(top_right_order_sum), top_right_order_sum)
+colnames(top_right_order_sum) <- c("Order", "total_ASVs")
+top_right_order_sum$Group <- "Top_right"
+bottom_3_order_sum <- as.data.frame(summary(as.factor(bottom_3$Order)))
+bottom_3_order_sum <- cbind(rownames(bottom_3_order_sum), bottom_3_order_sum)
+colnames(bottom_3_order_sum) <- c("Order", "total_ASVs")
+bottom_3_order_sum$Group <- "Bottom_3"
+all_order_sum <- as.data.frame(summary(as.factor(ASV_core_tax.wyt$Order)))
+all_order_sum <- cbind(rownames(all_order_sum), all_order_sum)
+colnames(all_order_sum) <- c("Order", "total_ASVs")
+all_order_sum$Group <- "All"
+#combine
+core_tax_sum <- rbind(top_right_order_sum, bottom_3_order_sum)
+core_tax_sum2 <- rbind(core_tax_sum, all_order_sum)
+core_tax_sum2 <- arrange(core_tax_sum2, desc(total_ASVs))
+
+#group the rest of the families into 'other' category for plotting
+core_tax_sum2$Order <- core_tax_sum2$Order %>% fct_collapse(Other = c(combine_ord_list))
+ASV_core_tax_comb$Order <- as.character(ASV_core_tax_comb$Order)
+ASV_core_tax_comb$Order[is.na(ASV_core_tax_comb$Order)] <- "Other"
+ASV_core_tax_comb$Order <- as.factor(ASV_core_tax_comb$Order)
+level_order <- c( "Bacteroidales", "Bifidobacteriales", "Clostridiales", "Coriobacteriales",
+                  "Desulfovibrionales", "Enterobacteriales", "Lactobacillales", 
+                  "Rickettsiales", "Other")
+ASV_core_tax_comb$Order <- factor(ASV_core_tax_comb$Order, ordered = F, levels = level_order)
+SV_order_sum <-  ddply(core_tax_sum2, c( "Order", "Group"), summarise,
+                       N   = sum(total_ASVs))
+SV_order_sum$Group <- as.factor(SV_order_sum$Group)
+SV_order_sum$Order <- factor(SV_order_sum$Order, ordered = F, levels = level_order)
+
+SV_order_sum_wyt <- SV_order_sum
+SV_order_sum_wyt$Pop <- "Wytham"
+
+#repeat for Silwood
+#subset top right quadrant to look at taxonomic distribution compared to other 3 quadrants/ all
+top_right <- subset(ASV_core_tax.sil, mean_pers>=0.5 & mean_prev>=0.5) #77 obs
+bottom_3 <- subset(ASV_core_tax.sil, mean_pers<0.5 & mean_prev<0.5 | mean_pers>0.5 & mean_prev<0.5 | mean_pers<0.5 & mean_prev>0.5)
+#summarise taxonomy for each subset and all to then combine for graph
+top_right_order_sum <- as.data.frame(summary(as.factor(top_right$Order)))
+top_right_order_sum <- cbind(rownames(top_right_order_sum), top_right_order_sum)
+colnames(top_right_order_sum) <- c("Order", "total_ASVs")
+top_right_order_sum$Group <- "Top_right"
+bottom_3_order_sum <- as.data.frame(summary(as.factor(bottom_3$Order)))
+bottom_3_order_sum <- cbind(rownames(bottom_3_order_sum), bottom_3_order_sum)
+colnames(bottom_3_order_sum) <- c("Order", "total_ASVs")
+bottom_3_order_sum$Group <- "Bottom_3"
+all_order_sum <- as.data.frame(summary(as.factor(ASV_core_tax.wyt$Order)))
+all_order_sum <- cbind(rownames(all_order_sum), all_order_sum)
+colnames(all_order_sum) <- c("Order", "total_ASVs")
+all_order_sum$Group <- "All"
+#combine
+core_tax_sum <- rbind(top_right_order_sum, bottom_3_order_sum)
+core_tax_sum2 <- rbind(core_tax_sum, all_order_sum)
+core_tax_sum2 <- arrange(core_tax_sum2, desc(total_ASVs))
+
+#group the rest of the families into 'other' category for plotting
+core_tax_sum2$Order <- core_tax_sum2$Order %>% fct_collapse(Other = c(combine_ord_list))
+ASV_core_tax_comb$Order <- as.character(ASV_core_tax_comb$Order)
+ASV_core_tax_comb$Order[is.na(ASV_core_tax_comb$Order)] <- "Other"
+level_order <- c( "Bacteroidales", "Bifidobacteriales", "Clostridiales", "Coriobacteriales",
+                  "Desulfovibrionales", "Enterobacteriales", "Lactobacillales", 
+                  "Rickettsiales", "Other")
+ASV_core_tax_comb$Order <- factor(ASV_core_tax_comb$Order, ordered = F, levels = level_order)
+
+SV_order_sum <-  ddply(core_tax_sum2, c( "Order", "Group"), summarise,
+                       N   = sum(total_ASVs))
+SV_order_sum$Group <- as.factor(SV_order_sum$Group)
+SV_order_sum$Order <- factor(SV_order_sum$Order, ordered = F, levels = level_order)
+
+SV_order_sum_sil <- SV_order_sum
+SV_order_sum_sil$Pop <- "Silwood"
+
+#Combine Wytham and Silwood taxonomy summaries for plotting
+SV_order_sum_comb <- rbind(SV_order_sum_wyt, SV_order_sum_sil)
+SV_order_sum_comb$Pop <- factor(SV_order_sum_comb$Pop, ordered = F, levels = c("Wytham", "Silwood"))
+
+ggplot(SV_order_sum_comb, aes( factor(x=Group), y=N))  + 
+  geom_bar(aes(fill=Order), position='fill', stat="identity") +
+  facet_wrap(~Pop)+
+  #geom_text(data=temp, size=6,aes(x=x, y=y ,label=as.factor(size))) +
+  labs(y= "Proportion of ASVs", x = "Position along prevalence/persistence axis") +
+  theme_bw() +
+  theme(axis.text=element_text(size=12), axis.title=element_text(size=14), 
+        title = element_text(size=14), legend.text = element_text(size=12),
+        strip.text = element_text(size=14)) +
+  scale_x_discrete(labels=c( "All" = "All", "Bottom_3"= "Under 50%", "Top_right"="Over 50%")) +
+  scale_fill_manual(values = brewer.pal(9,"Paired"))
+
+```
+
+##### Section 5: Predictors of gut microbiota composition
+
+##Wytham 
+
+PERMANOVA
+```{r cache=TRUE}
+library(phyloseq)
+library(ggplot2)
+library(plyr); library(dplyr)
+library(reshape2)
+library(forcats)
+library(vegan)
+
+#Clean data
+M <- as(sample_data(ps.wyt.ra), 'data.frame')
+#colnames(M)
+#summary(M$XPIT_tag)
+M$XPIT_tag <- as.factor(M$XPIT_tag)
+levels(M$XPIT_tag)[levels(M$XPIT_tag)==''] <- NA
+#length(levels(M$XPIT_tag)) 
+M <- as.data.frame(M)
+
+summary(M)
+M <- subset(M, Sex=="F" | Sex=="M")
+# summary(M$Reprod)
+M$Reprod <- M$Reprod%>% fct_collapse(active = c("IMP_NIPP","LACT", "NIPP", "PERF", "Perf, plug", "PREG", "PREG/LACT", "Preg?","PREG?", "Preg? Imp", "TL", "TL+"))
+M$Reprod <- M$Reprod%>% fct_collapse(inactive = c("TA", "TA?","TS", "IMP", "IMP?"))
+levels(M$Reprod)[levels(M$Reprod)==''] <- NA
+M <- subset(M, Reprod=="active" | Reprod=="inactive") #inactive=257 active=109
+# summary(M$Reprod)
+# summary(M$Body_mass_g)
+# summary(M$Body_condition)
+M$Body_condition <- as.factor(M$Body_condition)
+#summary(M$Year)
+M$Year <- as.factor(M$Year)
+#summary(M$Age)
+M <- subset(M, Age=="A" | Age=="J" | Age=="SA") #a=317, j=20, sa=46
+#summary(M$Extraction_batch)
+#summary(M$Miseq_run)
+M$Miseq_run <- as.factor(M$Miseq_run.x)
+#summary(M$Extraction_round)
+#summary(M$Sequencing_round.x)
+M$Seq_run_comb <- paste(M$Sequencing_round.x, M$Miseq_run, sep="_")
+#summary(M$Seq_run_comb)
+M$Seq_run_comb <- as.factor(M$Seq_run_comb) #WE_1=101, WE_2=114, WD_1=114, WD_2=54
+#dim(M)
+
+#remove missing data
+M2 <- M %>%
+  subset(
+    !is.na(XPIT_tag) & 
+      !is.na(readDepth) &
+      !is.na(Seq_run_comb) &
+      !is.na(Month) &
+      !is.na(Year) &
+      !is.na(Sex) &
+      !is.na(Reprod) &
+      !is.na(Body_mass_g) &
+      !is.na(Age) &
+      !is.na(Body_condition)
+  )
+
+#choose 1 sample per mosue
+M3 <- M2 %>% group_by(XPIT_tag) %>% sample_n(1) 
+#length(levels(M3$XPIT_tag))
+#levels(M3$XPIT_tag)
+M3 <- subset(M3, !is.na(XPIT_tag)) #141obs
+
+M3 <- as.data.frame(M3)
+rownames(M3) <- M3$Sequence_sample_code
+wyt_physeq_ra_tidy <- phyloseq(sample_data(M3), otu_table(otu_table(ps.wyt.ra)), tax_table(tax_table(ps.wyt.ra)))
+wyt_physeq_ra_tidy <- prune_taxa(taxa_sums(wyt_physeq_ra_tidy) > 0, wyt_physeq_ra_tidy)
+#wyt_physeq_ra_tidy 
+
+#### PERMANOVA
+D<- phyloseq::distance(wyt_physeq_ra_tidy, method = "bray", type = "samples")
+M4<-sample_data(wyt_physeq_ra_tidy)
+#summary(M4)
+
+#1. including sex*reprod interaction
+adonis2(D ~ M4$readDepth  +  M4$Seq_run_comb  +
+          M4$Month + M4$Year + 
+          M4$Sex + M4$Reprod  + M4$Sex* M4$Reprod + M4$Age + M4$Body_mass_g + M4$Body_condition, na.rm=TRUE,
+        by="margin")
+
+#2. no sex*reprod interaction
+adonis2(D ~ M4$readDepth  +  M4$Seq_run_comb  +
+          M4$Month + M4$Year + 
+          M4$Sex + M4$Reprod + M4$Age + M4$Body_mass_g + M4$Body_condition, na.rm=TRUE,
+        by="margin")
+
+#test for homogeniety of variance for processing batch, month, year and body mass using betadisper
+beta <- betadisper(D, M4$Month)
+permutest(beta) 
+beta <- betadisper(D, M4$Year)
+permutest(beta)
+beta <- betadisper(D, M4$Seq_run_comb)
+permutest(beta)
+
+```
+
+Wytham pRDA
+
+```{r cache=TRUE}
+
+##Hellinger transformed phyloseq object 
+ps.wyt.hell <- transform_sample_counts(ps.wyt.ra, function(x) sqrt(x)) #(already relative abundance transformed so just need to square root it)
+ps.wyt.hell <- phyloseq(otu_table(otu_table(ps.wyt.hell)), tax_table(tax_table(ps.wyt.hell)), sample_data(M2))#remake with clean meatadata
+#ps.wyt.hell 
+
+#Partial RDA
+pRDA <- ordinate(ps.wyt.hell, method="RDA", formula = ~ Month + Year + readDepth + Seq_run_comb +
+                                    Age + Sex + Reprod + Body_mass_g + Body_condition +
+                                   Condition(XPIT_tag), 
+                                   na.action=na.fail)
+pRDA #Examine output
+
+RsquareAdj(pRDA)$adj.r.squared 
+anova(pRDA) 
+anova(pRDA, by="margin", model="reduced") 
+
+```
+
+##Silwood 
+
+PERMANOVA
+
+```{r cache=TRUE}
+M <- as(sample_data(ps.sil.ra), 'data.frame')
+M <- as.data.frame(M)
+# summary(M)
+# summary(M$ID)
+# summary(M$Reprod)
+M$Reprod <- M$Reprod%>% fct_collapse(active = c("NIPPLES", "PERF", "PREG", "TL", "TL+"))
+M$Reprod <- M$Reprod%>% fct_collapse(inactive = c("IMP", "TA", "TS"))
+M <- subset(M, Reprod=="active" | Reprod=="inactive")
+# summary(M$Body_mass_grams)
+# summary(M$Body_condition)
+M$Body_condition <- as.factor(M$Body_condition)
+#summary(M$year)
+M$year <- as.factor(M$year) 
+#summary(M$Age) 
+#summary(M$pcr_plate)
+M$pcr_plate <- as.factor(M$pcr_plate)
+
+M2 <- M %>%
+  subset(
+    !is.na(ID) & 
+      !is.na(readDepth) &
+      !is.na(month) &
+      !is.na(year) &
+      !is.na(Sex) &
+      !is.na(Reprod) &
+      !is.na(Body_mass_grams) &
+      !is.na(Age) &
+      !is.na(Body_condition)
+  )
+
+M3 <- M2 %>% group_by(ID) %>% sample_n(1) #choose one random sample per individual
+M3 <- as.data.frame(M3)
+rownames(M3) <- M3$Sequence_sample_code
+sil_physeq_ra_tidy <- phyloseq(sample_data(M3), otu_table(otu_table(ps.sil.ra)), tax_table(tax_table(ps.sil.ra)))
+sil_physeq_ra_tidy <- prune_taxa(taxa_sums(sil_physeq_ra_tidy) > 0, sil_physeq_ra_tidy)
+#sil_physeq_ra_tidy 
+
+#prep data fro permanova
+D<- phyloseq::distance(sil_physeq_ra_tidy, method = "bray", type = "samples")
+M<-sample_data(sil_physeq_ra_tidy)
+#summary(M)
+
+#1. including sex*reprod interaction
+adonis2(D ~ M$readDepth  +  M$pcr_plate  +
+          M$month + M$year +
+          M$Sex*M$Reprod + M$Age + M$Body_mass_grams + M$Body_condition, na.rm=TRUE,
+        by="margin")
+
+#2. not including sex*reprod interaction
+adonis2(D ~ M$readDepth  +
+          M$month + 
+          M$Sex + M$Reprod  + M$Age + M$Body_mass_grams + M$Body_condition, na.rm=TRUE,
+        by="margin")
+
+#test for homogeniety of variance for  month, year and reprod using betadisper
+beta <- betadisper(D, M$month)
+permutest(beta) 
+beta <- betadisper(D, M$Reprod)
+permutest(beta)
+
+```
+
+Silwood pRDA
+
+```{r cache=TRUE}
+
+#remake phyloseq object
+ps.sil.hell <- transform_sample_counts(ps.sil.ra, function(x) sqrt(x)) 
+ps.sil.hell <- phyloseq(otu_table(otu_table(ps.sil.hell)), tax_table(tax_table(ps.sil.hell)), sample_data(M2))
+#ps.sil.hell
+
+##### #Partial RDA
+pRDA.sil <- ordinate(ps.sil.hell, method="RDA", formula = ~ month + readDepth + 
+                   Age + Sex + Reprod + Body_mass_grams + Body_condition +
+                   Condition(ID), 
+                 na.action=na.fail)
+#Examine output
+pRDA.sil
+RsquareAdj(pRDA.sil)$adj.r.squared  
+anova(pRDA.sil) 
+anova(pRDA.sil, by="margin", model="reduced") 
+
+```
+
+##### Section 6: Seasonal restructuring
+
+##Wytham 
+
+Ordination and PC1 GAMM
+```{r cache=TRUE}
+library(phyloseq)
+library(ggplot2)
+library(forcats)
+library(reshape2)
+library(plyr) ; library(dplyr)
+library(gridExtra)
+library(mgcv)
+library(vegan)
+
+#ordinate - wytham (Bray-Curtis)
+sample_ord_bray_wyt <- ordinate(ps.wyt.ra, method= "PCoA", distance= 'bray')
+##extract first few axes as variables in metadata
+axis_sub_wyt<- sample_ord_bray_wyt$vectors[,1:6]
+axis_sub_wyt <- cbind(rownames(axis_sub_wyt), axis_sub_wyt)
+colnames(axis_sub_wyt)[1] <- "Sequence_sample_code" 
+axis_sub_wyt <- as.data.frame(axis_sub_wyt)
+#ordinate - wytham (Jaccard)
+ps.wyt.ra.bin <- transform_sample_counts(ps.wyt.ra, function(x) 1*(x>0)) 
+sample_ord_jac_wyt <- ordinate(ps.wyt.ra.bin, method= "PCoA", distance= 'jaccard')
+##extract first axis as variable in metadata
+axis_sub_wyt_jac<- sample_ord_jac_wyt$vectors[,1]
+axis_sub_wyt_jac <- as.data.frame(axis_sub_wyt_jac)
+axis_sub_wyt_jac <- cbind(rownames(axis_sub_wyt_jac), axis_sub_wyt_jac)
+colnames(axis_sub_wyt_jac) <- c("Sequence_sample_code", "JaccardPC1")
+axis_sub_wyt_comb <- merge(axis_sub_wyt, axis_sub_wyt_jac, by="Sequence_sample_code")
+
+physeq_met_wyt <- as(sample_data(ps.wyt.ra), "data.frame")
+physeq_merge <- merge(physeq_met_wyt, axis_sub_wyt_comb, by="Sequence_sample_code")
+rownames(physeq_merge) <- physeq_merge$Sequence_sample_code
+ps.wyt.ra <- phyloseq(sample_data(physeq_merge), otu_table(otu_table(ps.wyt.ra)), tax_table(tax_table(ps.wyt.ra)))
+
+sample_data(ps.wyt.ra)$Axis.1 <- as.numeric(as.character(sample_data(ps.wyt.ra)$Axis.1))
+sample_data(ps.wyt.ra)$Axis.2 <- as.numeric(as.character(sample_data(ps.wyt.ra)$Axis.2))
+sample_data(ps.wyt.ra)$Axis.3 <- as.numeric(as.character(sample_data(ps.wyt.ra)$Axis.3))
+sample_data(ps.wyt.ra)$Axis.4 <- as.numeric(as.character(sample_data(ps.wyt.ra)$Axis.4))
+sample_data(ps.wyt.ra)$Axis.5 <- as.numeric(as.character(sample_data(ps.wyt.ra)$Axis.5))
+sample_data(ps.wyt.ra)$Axis.6 <- as.numeric(as.character(sample_data(ps.wyt.ra)$Axis.6))
+sample_data(ps.wyt.ra)$JaccardPC1 <- as.numeric(as.character(sample_data(ps.wyt.ra)$JaccardPC1))
+
+#metadata manipulations
+
+#summary(sample_data(ps.wyt.ra))
+sample_data(ps.wyt.ra)$Year <- as.factor(sample_data(ps.wyt.ra)$Year)
+sample_data(ps.wyt.ra)$M_Y<-paste(sample_data(ps.wyt.ra)$Month,sample_data(ps.wyt.ra)$Year,sep="/")
+#sample_data(ps.wyt.ra)$M_Y
+level_order1 <- c("October/2015", "November/2015", "December/2015", "January/2016",
+                  "February/2016","March/2016", "April/2016", "May/2016", "June/2016",
+                  "July/2016", "August/2016", "September/2016", "October/2016",
+                  "November/2016", "December/2016", "January/2017", "February/2017",
+                  "March/2017","April/2017", "May/2017", "June/2017", "July/2017",
+                  "August/2017", "September/2017", "October/2017", "November/2017",
+                  "December/2017", "January/2018", "February/2018", "March/2018",
+                  "April/2018", "May/2018", "June/2018", "July/2018", "August/2018",
+                  "September/2018", "October/2018")
+sample_data(ps.wyt.ra)$M_Y <- factor(sample_data(ps.wyt.ra)$M_Y, ordered = T, levels = level_order1)
+#sample_data(ps.wyt.ra)$M_Y 
+#Group into 15/16 and 16/17 using this new column
+Year15_16 <- c("October/2015", "November/2015", "December/2015", "January/2016",
+               "February/2016", "March/2016", "April/2016", "May/2016", "June/2016",
+               "July/2016", "August/2016","September/2016", "October/2016")
+Year16_17 <- c( "November/2016", "December/2016", "January/2017", "February/2017",
+                "March/2017", "April/2017", "May/2017", "June/2017", "July/2017",
+                "August/2017", "September/2017", "October/2017")
+Year17_18 <- c( "November/2017", "December/2017", "January/2018", "February/2018",
+                "March/2018", "April/2018", "May/2018", "June/2018", "July/2018",
+                "August/2018", "September/2018", "October/2018")
+sample_data(ps.wyt.ra)$Sampling_year<- "NA"
+sample_data(ps.wyt.ra)[which(sample_data(ps.wyt.ra)$M_Y%in%Year15_16),]$Sampling_year<-"Year15_16"
+sample_data(ps.wyt.ra)[which(sample_data(ps.wyt.ra)$M_Y%in%Year16_17),]$Sampling_year<-"Year16_17"
+sample_data(ps.wyt.ra)[which(sample_data(ps.wyt.ra)$M_Y%in%Year17_18),]$Sampling_year<-"Year17_18"
+sample_data(ps.wyt.ra)$Sampling_year <- as.factor(sample_data(ps.wyt.ra)$Sampling_year)
+#summary(sample_data(ps.wyt.ra)$Sampling_year)
+levels(sample_data(ps.wyt.ra)$Sampling_year)[levels(sample_data(ps.wyt.ra)$Sampling_year)=='NA'] <- NA
+
+physeq_met <- as(sample_data(ps.wyt.ra), 'data.frame')
+#colnames(physeq_met)
+#summary(physeq_met$Collection_date) #format is dd/mm/yyyy, currently a factor
+physeq_met$Collection_date <- as.Date(physeq_met$Collection_date, format= "%d/%m/%Y") #now collection date is recognised as in date format
+physeq_met$Day_of_year <- format(physeq_met$Collection_date, "%j")#now get day of the year
+#summary(physeq_met$Day_of_year)
+physeq_met$Day_of_year <- as.numeric(physeq_met$Day_of_year)
+#summary(physeq_met$XPIT_tag)
+physeq_met$XPIT_tag <- as.factor(physeq_met$XPIT_tag)
+levels(physeq_met$XPIT_tag)[levels(physeq_met$XPIT_tag)==''] <- NA
+physeq_met <- subset(physeq_met, Grid=="Main" & !is.na(XPIT_tag))
+physeq_met$Year <- as.factor(physeq_met$Year)
+physeq_met$Seq_run_comb <- paste(physeq_met$Sequencing_round.x, physeq_met$Miseq_run.x, sep="_")
+#summary(physeq_met$Seq_run_comb)
+physeq_met$Seq_run_comb <- as.factor(physeq_met$Seq_run_comb)
+#summary(physeq_met$Sex)
+physeq_met$Sex <- physeq_met$Sex %>% fct_collapse(F = c("F", "F?"), M=c("M", "M?"))
+levels(physeq_met$Sex)[levels(physeq_met$Sex)==''] <- NA
+#summary(physeq_met$Age)
+physeq_met$Age <- physeq_met$Age %>% fct_collapse(J = c("J", "J?"), SA=c("SA", "SA?"))
+levels(physeq_met$Age)[levels(physeq_met$Age)==''] <- NA
+#summary(physeq_met$Reprod)
+physeq_met$Reprod <- physeq_met$Reprod%>% fct_collapse(
+  active = c("IMP_NIPP","LACT", "NIPP", "PERF", "Perf, plug", "PREG", "PREG/LACT",
+             "Preg?","PREG?", "Preg? Imp", "TL", "TL+"))
+physeq_met$Reprod <- physeq_met$Reprod%>% fct_collapse(
+  inactive = c("TA", "TA?","TS", "IMP", "IMP?"))
+levels(physeq_met$Reprod)[levels(physeq_met$Reprod)==''] <- NA
+#summary(physeq_met$Body_condition)
+physeq_met$Body_condition <- as.factor(physeq_met$Body_condition)
+#summary(physeq_met$Body_mass_g)
+
+physeq_met_sub <- subset(physeq_met, !is.na(Age) & !is.na(Sex) & !is.na(Reprod) &
+                           !is.na(Body_mass_g) & !is.na(Body_condition))
+
+### PC1 GAMM
+model1 <- gamm(Axis.1 ~ s(Day_of_year, bs = "cc", k=24, by=Sampling_year) + 
+                  Sampling_year + Sex + Reprod + Age + Body_mass_g + Body_condition + Seq_run_comb, 
+               data = physeq_met_sub,
+               random=list(XPIT_tag=~1),
+               na.action = na.exclude) 
+
+#check model assumptions
+# sresid <- model1$gam$residuals
+# hist(sresid)#normal with arcsine, not clr, logit doesn't work
+# fitted.glmm <- model1$gam$fitted              # Extract the fitted (predicted) values
+# plot(sresid ~ fitted.glmm)                    # Check for homoscedasticity 
+# plot(sresid ~ physeq_met_sub$Day_of_year)  # plot the residuals against the independent variable(s)
+# 
+# #look at residuals using partial autocorrelation function
+# layout(matrix(1:2, ncol = 2))
+# acf(resid(model1$lme), lag.max = 36, main = "ACF")
+# pacf(resid(model1$lme), lag.max = 36, main = "pACF")
+# layout(1)
+#lots of residual autocorrelation
+#try fitting model with correlated errors using ARMA process
+#order 1
+# model2 <- gamm(Axis.1 ~ s(Day_of_year, bs = "cc", k=24, by=Sampling_year) + 
+#                   Sampling_year + Sex + Reprod + Age + Body_mass_g + Body_condition + Seq_run_comb, 
+#                data = physeq_met_sub,
+#                random=list(XPIT_tag=~1),
+#                na.action = na.exclude,
+#                correlation = corARMA( p = 1))
+# 
+# #order 2
+# model3 <- gamm(Axis.1 ~ s(Day_of_year, bs = "cc", k=24, by=Sampling_year) + 
+#                   Sampling_year + Sex + Reprod + Age + Body_mass_g + Body_condition + Seq_run_comb, 
+#                data = physeq_met_sub,
+#                random=list(XPIT_tag=~1),
+#                na.action = na.exclude,
+#                correlation = corARMA(p = 2))
+# #order 3
+# model4 <- gamm(Axis.1 ~ s(Day_of_year, bs = "cc", k=24, by=Sampling_year) + 
+#                   Sampling_year + Sex + Reprod + Age + Body_mass_g + Body_condition + Seq_run_comb, 
+#                data = physeq_met_sub,
+#                random=list(XPIT_tag=~1),
+#                na.action = na.exclude,
+#                correlation = corARMA( p = 3))
+#which model fits the data best - generalized likelihood ratio test
+#anova(model1$lme, model2$lme, model3$lme, model4$lme) 
+#models with correlated errors aren't significantly better than model1
+
+summary(model1$mer)
+summary(model1$gam)
+anova(model1$gam)
+
+#Plot from model
+#interested in the seasonal component, so need to extract individual terms from model
+# summary(physeq_met_sub$Body_condition)
+# summary(physeq_met_sub$Body_mass_g)
+# summary(physeq_met_sub$Year)
+# summary(physeq_met_sub$Seq_run_comb)
+
+pdat <- expand.grid(Day_of_year=seq(0,365,14), Age="A", Sex="F", Reprod="inactive", Body_condition="2",
+                    Body_mass_g=20.24, Sampling_year=c("Year15_16","Year16_17","Year17_18"), Seq_run_comb="Exp_Wyt_2")
+p  <- predict(model1$gam,  newdata = pdat, type = "response", se.fit = TRUE, level=1)
+pdat$p <- p$fit
+pdat$se <- p$se.fit
+#shouldn't plot for sampling_year15_16 start of July-end Oct because these
+#dates weren't trapped in that year (--> day of the year between 189-301)
+remove <- subset(pdat, Day_of_year>165 & Day_of_year<285 & Sampling_year=="Year15_16")
+remove #rows 15-22
+pdat$se[rownames(pdat)%in%rownames(remove)] <- NA
+pdat$p[rownames(pdat)%in%rownames(remove)] <- NA
+#pdat
+
+#plot showing raw PC1 values
+names(pdat)[names(pdat)=="p"] <- "Axis.1"
+#summary(physeq_met_sub$Axis.1)#min=-0.34793, max=0.40633 (use to scale axis acros plots)
+
+p1 <- ggplot(pdat, aes(x = Day_of_year, y = -Axis.1, group=Sampling_year)) + 
+  geom_line(aes(colour=Sampling_year), size=1) +
+  geom_ribbon(aes(ymin=-Axis.1-se, ymax=-Axis.1+se), alpha=0.15) +
+  geom_point(data=physeq_met_sub, alpha=0.3, aes(colour=Sampling_year)) +
+  theme_bw() +
+  ylab("PC1 (12.89% variance)") +
+  #ggtitle("Wytham") +
+  theme(axis.text=element_text(size=13),axis.title=element_text(size=14),
+      title = element_text(size=14), axis.text.x = element_blank(),
+      axis.title.x = element_blank(),
+      legend.position = "none")  +
+  scale_x_continuous(breaks=cumsum(c(1,31,28,31,30,31,30,31,31,30,31,30,30)),
+                   labels =c("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug",
+                             "Sep","Oct","Nov","Dec", "Jan"),
+                   expand = c(0,0)) +
+  ylim(-0.40633,0.34793) +
+  scale_colour_manual(values=c("deepskyblue1", "dodgerblue1", "dodgerblue4"))
+p1
+
+```
+Wytham GAMM with Jaccard PC1
+```{r cache=TRUE}
+
+##GAMM with Jaccard PC1 instead of Bray-curtis
+model1_jac <- gamm(JaccardPC1 ~ s(Day_of_year, bs = "cc", k = 24) + Year + Sex + Reprod + Age + Body_mass_g + Body_condition + Seq_run_comb, 
+                data = physeq_met_sub,
+                random=list(XPIT_tag=~1),
+                na.action = na.exclude) 
+
+# #check model assumptions
+# sresid <- model1_jac$gam$residuals
+# hist(sresid)#
+# fitted.glmm <- model1_jac$gam$fitted              # Extract the fitted (predicted) values
+# plot(sresid ~ fitted.glmm)                    # Check for homoscedasticity 
+# plot(sresid ~ physeq_met_sub$Day_of_year)  # plot the residuals against the independent variable(s)
+
+summary(model1_jac$gam) 
+anova(model1_jac$gam)
+
+pdat <- expand.grid(Day_of_year=seq(0,365,14), Age="A", Sex="F", Reprod="inactive", Body_condition="2",
+                    Body_mass_g=20.24, Year="2017", Seq_run_comb="Exp_Wyt_2")
+p  <- predict(model1_jac$gam,  newdata = pdat, type = "response", se.fit = TRUE, level=0)
+pdat$p <- p$fit
+pdat$se <- p$se.fit
+
+#plot showing raw PC1 values
+names(pdat)[names(pdat)=="p"] <- "JaccardPC1"
+
+ggplot(pdat, aes(x = Day_of_year, y = JaccardPC1)) + 
+  geom_line(colour="dodgerblue", size=1) +
+  geom_ribbon(aes(ymin=JaccardPC1-se, ymax=JaccardPC1+se), alpha=0.15) +
+  geom_point(data=physeq_met_sub, alpha=0.3) +
+  theme_bw() +
+  xlab("Month") + ylab("Jaccard PC1 (15.77% variance)") +
+  ggtitle("Wytham") +
+  theme(axis.text.x=element_text(size=12),axis.title=element_text(size=14), 
+        title = element_text(size=14))  +
+  scale_x_continuous(breaks=cumsum(c(1,31,28,31,30,31,30,31,31,30,31,30,30)), 
+                     labels =c("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug",
+                               "Sep","Oct","Nov","Dec", "Jan"),
+                     expand = c(0,0))
+
+
+```
+Check seasonal patterns in other PCoA axes
+```{r cache=TRUE}
+
+physeq_PC_sub <- physeq_met[,c(56:58, 65)]
+colnames(physeq_PC_sub) <- c("PC1 (12.89%)", "PC2 (9.41%)", "PC3 (6.23%)", "Day_of_year")
+physeq_PC_sub$`PC1 (12.89%)` <- -(physeq_PC_sub$`PC1 (12.89%)`)
+physeq_PC_sub_melt <- melt(physeq_PC_sub, id.vars = "Day_of_year")
+
+ggplot(physeq_PC_sub_melt, aes(x=Day_of_year, y=value)) +
+  facet_wrap(~variable, scales = "free_y") +
+  geom_point() +
+  stat_smooth() +
+  theme_bw() +
+  xlab("Month") + ylab("PCoA value") + ggtitle("Wytham") +
+  scale_x_continuous(breaks=cumsum(c(1,31,28,31,30,31,30,31,31,30,31,30,30)), 
+                     labels =c("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug",
+                               "Sep","Oct","Nov","Dec", "Jan"),
+                     expand = c(0,0)) +
+  theme(axis.title = element_text(size=14), axis.text = element_text(size=12), 
+        strip.text = element_text(size=14), title = element_text(size=14))
+
+```
+
+Plot within-individual changes between july-oct-feb
+
+```{r cache=TRUE}
+#find mice captured in July, October and February and plot within-individual 
+#change in pC1 between these months
+#group months into jun/july / oct/nov and jan/feb for each year
+
+MonthJ_A <- c("June", "July", "August")
+MonthO_N <- c("September", "October", "November")
+MonthJ_F <- c( "January", "February", "March")
+physeq_met$Month_group<- "NA"
+physeq_met[which(physeq_met$Month%in%MonthJ_A),]$Month_group<-"Jun_Aug"
+physeq_met[which(physeq_met$Month%in%MonthO_N),]$Month_group<-"Sept_Nov"
+physeq_met[which(physeq_met$Month%in%MonthJ_F),]$Month_group<-"Jan_March"
+
+physeq_met$Month_group <- as.factor(physeq_met$Month_group)
+levels(physeq_met$Month_group)[levels(physeq_met$Month_group)=='NA'] <- NA
+
+physeq_met_month_sub <- subset(physeq_met, Month_group!="NA")
+#choose one sample per mouse per month
+physeq_met_mouse_sub <- physeq_met_month_sub %>% group_by(Month_group, XPIT_tag) %>% sample_n(1) 
+#remove mice with only one sample
+mouse_recaps <- as.data.frame(summary(as.factor(physeq_met_mouse_sub$XPIT_tag), maxsum = 300))
+mouse_recaps_multi <- subset(mouse_recaps, summary(physeq_met_mouse_sub$XPIT_tag, maxsum = 300)>1)
+mouse_recap_list <- as.list(rownames(mouse_recaps_multi))
+physeq_met_recaps <- subset(physeq_met_mouse_sub, XPIT_tag%in%mouse_recap_list)
+physeq_met_recaps$XPIT_tag <- as.factor(physeq_met_recaps$XPIT_tag)
+levels(physeq_met_recaps$XPIT_tag)[levels(physeq_met_recaps$XPIT_tag)==''] <- NA
+wyt_physeq_met_recaps <- subset(physeq_met_recaps, XPIT_tag!="NA")
+
+level_order5 <- c("Jun_Aug", "Sept_Nov", "Jan_March")
+
+#remove the feb-jul within year comparison - X0419180163, X04191807F4, X041917FDD5,X041917E2C0, X04191808A7
+#Ones that don't follow population-level trend;
+#X0418EBC072, X041917F99A, X04191829A9, X0419182DBC, X041894C6C7
+against_pop <- c("X041917F99A", "X0419182DBC", "X041894C6C7", "X0418EBBF1E", "X0418EBB77E", "X0419182B6F", "X04191825F4")
+wyt_physeq_met_recaps$JOF_trend<- "with_pop"
+wyt_physeq_met_recaps[which(wyt_physeq_met_recaps$XPIT_tag%in%against_pop),]$JOF_trend<-"against_pop"
+
+p3 <- ggplot(subset(wyt_physeq_met_recaps, XPIT_tag!="X0419180163" & XPIT_tag!="X041917FDD5" & XPIT_tag!="X04191807F4" &
+                XPIT_tag!="X041917E2C0" & XPIT_tag!="X04191808A7"), 
+       aes(x=factor(Month_group, levels = level_order5), y=-Axis.1, group=XPIT_tag)) +
+  geom_point(aes(colour=JOF_trend)) +
+  geom_line(aes(colour=JOF_trend)) +
+  theme_bw() +
+  ylab("PC1") +
+  #ggtitle("Wytham") +
+  ylab("PC1 (12.89% variance)") +
+  xlab("Time of year") +
+  scale_color_manual(values = c("grey", "dodgerblue")) +
+  theme(legend.position = "none", axis.text = element_text(size=14), axis.title = element_text(size=16),
+        axis.title.x = element_blank(), axis.title.y = element_blank(),
+        axis.text.x = element_blank(), axis.text.y = element_blank()) +
+  scale_x_discrete(labels=c("Jun_Aug"="Jun-Aug", "Sept_Nov"="Sept-Nov", "Jan_March"="Jan-March")) +
+  ylim(-0.40633,0.34793)
+p3
+
+wyt_physeq_met_recaps <- as.data.frame(wyt_physeq_met_recaps)
+#saveRDS(wyt_physeq_met_recaps, '~/Wytham_season_PC1_individual_shifts_random_sampling_per_month_JOF_plot.rds')
+
+#test within-individual changes -paired 2-sample t test
+hist(wyt_physeq_met_recaps$Axis.1)
+colnames(wyt_physeq_met_recaps) #43,51,60
+physeq_meta_test1 <- wyt_physeq_met_recaps[,c(5,56,67)]
+
+physeq_meta_J_O_test <- subset(physeq_meta_test1, Month_group=="Jun_Aug" |Month_group=="Sept_Nov" )
+test.dat.mat <- acast(physeq_meta_J_O_test, XPIT_tag ~ Month_group, value.var = "Axis.1")
+test.dat.mat <- as.data.frame(test.dat.mat) 
+nrow(subset(test.dat.mat, !is.na(Jun_Aug) & !is.na(Sept_Nov))) 
+t.test(test.dat.mat$Jun_Aug, test.dat.mat$Sept_Nov, paired = T, na.action=na.omit)
+
+physeq_meta_OF_test <- subset(physeq_meta_test1, Month_group=="Jan_March" |Month_group=="Sept_Nov" )
+test.dat.mat <- acast(physeq_meta_OF_test, XPIT_tag ~ Month_group, value.var = "Axis.1")
+test.dat.mat <- as.data.frame(test.dat.mat) 
+nrow(subset(test.dat.mat, !is.na(Jan_March) & !is.na(Sept_Nov)))
+t.test(test.dat.mat$Jan_March, test.dat.mat$Sept_Nov, paired = T, na.action=na.omit)
+
+```
+
+##Silwood 
+
+Ordination and PC1 GAMM
+
+```{r cache=TRUE}
+#ordinate - silwood (Bray-Curtis)
+sample_ord_bray_sil <- ordinate(ps.sil.ra, method= "PCoA", distance= 'bray')
+##extract first few axes as variables in metadata
+axis_sub_sil<- sample_ord_bray_sil$vectors[,1:6]
+axis_sub_sil <- cbind(rownames(axis_sub_sil), axis_sub_sil)
+colnames(axis_sub_sil)[1] <- "Sequence_sample_code" 
+axis_sub_sil <- as.data.frame(axis_sub_sil)
+#ordinate - Silwood (Jaccard)
+ps.sil.ra.bin <- transform_sample_counts(ps.sil.ra, function(x) 1*(x>0)) 
+sample_ord_jac_sil <- ordinate(ps.sil.ra.bin, method= "PCoA", distance= 'jaccard')
+##extract first few axes as variables in metadata
+axis_sub_sil_jac<- sample_ord_jac_sil$vectors[,1]
+axis_sub_sil_jac <- as.data.frame(axis_sub_sil_jac)
+axis_sub_sil_jac <- cbind(rownames(axis_sub_sil_jac), axis_sub_sil_jac)
+colnames(axis_sub_sil_jac) <- c("Sequence_sample_code", "JaccardPC1")
+axis_sub_sil_comb <- merge(axis_sub_sil, axis_sub_sil_jac, by="Sequence_sample_code")
+
+physeq_met_sil <- as(sample_data(ps.sil.ra), "data.frame")
+physeq_merge <- merge(physeq_met_sil, axis_sub_sil_comb, by="Sequence_sample_code")
+rownames(physeq_merge) <- physeq_merge$Sequence_sample_code
+ps.sil.ra <- phyloseq(sample_data(physeq_merge),
+                      otu_table(otu_table(ps.sil.ra)),
+                      tax_table(tax_table(ps.sil.ra)))
+
+sample_data(ps.sil.ra)$Axis.1 <- as.numeric(as.character(sample_data(ps.sil.ra)$Axis.1))
+sample_data(ps.sil.ra)$Axis.2 <- as.numeric(as.character(sample_data(ps.sil.ra)$Axis.2))
+sample_data(ps.sil.ra)$Axis.3 <- as.numeric(as.character(sample_data(ps.sil.ra)$Axis.3))
+sample_data(ps.sil.ra)$Axis.4 <- as.numeric(as.character(sample_data(ps.sil.ra)$Axis.4))
+sample_data(ps.sil.ra)$Axis.5 <- as.numeric(as.character(sample_data(ps.sil.ra)$Axis.5))
+sample_data(ps.sil.ra)$Axis.6 <- as.numeric(as.character(sample_data(ps.sil.ra)$Axis.6))
+sample_data(ps.sil.ra)$JaccardPC1 <- as.numeric(as.character(sample_data(ps.sil.ra)$JaccardPC1))
+
+physeq_met_sil <- as(sample_data(ps.sil.ra), 'data.frame')
+physeq_met_sil$date <- as.character(physeq_met_sil$date)
+physeq_met_sil$date <- as.Date(physeq_met_sil$date, format= "%d/%m/%Y") #now collection date is recognised as in date format
+#now get day of the year
+physeq_met_sil$Day_of_year <- format(physeq_met_sil$date, "%j")
+physeq_met_sil$Day_of_year <- as.numeric(physeq_met_sil$Day_of_year)
+# summary(physeq_met_sil$ID)
+# summary(physeq_met_sil$Sex)
+# summary(physeq_met_sil$Body_mass_grams)
+# summary(physeq_met_sil$Age)
+# summary(physeq_met_sil$Reprod)
+physeq_met_sil$Reprod <- physeq_met_sil$Reprod%>% fct_collapse(
+  active = c("NIPPLES", "PERF", "PREG", "TL", "TL+"),
+  inactive = c("IMP", "TA", "TS"))
+
+#summary(physeq_met_sil$Body_condition)
+physeq_met_sil$Body_condition <- as.factor(physeq_met_sil$Body_condition)
+#summary(physeq_met_sil$Miseq_run)
+physeq_met_sil$Miseq_run <- as.factor(physeq_met_sil$Miseq_run)
+
+physeq_met_sil2 <- subset(physeq_met_sil, months!="Nov-14" & !is.na(Body_condition) & !is.na(Body_mass_grams))
+
+model_sil <- gamm(Axis.1 ~ s(Day_of_year, k=18) + Age + Sex + Reprod + Body_condition + Body_mass_grams, 
+                   family=gaussian(link="identity"),
+                   random=list(ID=~1),
+                   data=physeq_met_sil2,
+                   na.action = na.exclude)
+
+#check model assumptions
+# sresid <- model_sil$gam$residuals
+# hist(sresid)
+# fitted.glmm <- model_sil$gam$fitted              # Extract the fitted (predicted) values
+# plot(sresid ~ fitted.glmm)                    # Check for homoscedasticity 
+# plot(sresid ~ physeq_met_sil2$Day_of_year)  # plot the residuals against the independent variable(s)
+
+summary(model_sil$gam)
+anova(model_sil$gam)
+summary(model_sil$mer)
+
+#Plot fitted values
+# summary(physeq_met_sil$Day_of_year) #min=15 max=345
+# summary(phseq_met_sil2$Body_condition)
+# summary(phseq_met_sil2$Body_mass_grams)
+pdat <- expand.grid(Day_of_year=seq(0,365,14), Age="A", Sex="F", Reprod="active", Body_condition="2", Body_mass_grams=19.19)
+
+pred <- predict (model_sil$gam, newdata = pdat, na.rm = T,
+                 type= "response", se.fit = TRUE, level=0)
+predframe <- data.frame (pdat, preds = pred$fit, se = pred$se.fit)
+predframe
+
+summary(physeq_met_sil2$Axis.1)#min=-0.44869, max=0.44622
+
+p2 <- ggplot(physeq_met_sil2, aes(x = Day_of_year, y = -Axis.1)) + 
+  geom_point(alpha=0.3) +
+  xlab("Month") + ylab("PC1 (20% of variance)") +
+  #ggtitle("Silwood") +
+  theme_bw() +
+  geom_line(aes(y=-preds), data=predframe, colour="springgreen3", size=1) +
+  geom_ribbon(data = predframe, aes(y = NULL, ymin = -preds-se, ymax = -preds+se), alpha=0.15) +
+  theme(axis.text=element_text(size=14),axis.title=element_text(size=16), 
+        title = element_text(size=16), axis.text.y = element_text(size=11),
+        axis.title.y=element_text(size=15))  +
+  scale_x_continuous(breaks=cumsum(c(1,31,28,31,30,31,30,31,31,30,31,30,30)), 
+                     labels =c("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug",
+                               "Sep","Oct","Nov","Dec", "Jan"),
+                     expand = c(0,0)) +
+  ylim(-0.44622,0.44869)
+p2
+```
+
+Silwood PC1 GAMM with Jaccard
+
+```{r cache=TRUE}
+model_sil_jac <- gamm(JaccardPC1 ~ s(Day_of_year, k = 18) + Age + Sex + Reprod + 
+                        Body_condition + Body_mass_grams, 
+                    data = physeq_met_sil2,
+                    random=list(ID=~1),
+                    na.action = na.exclude) 
+
+#check model assumptions
+# sresid <- model_sil_jac$gam$residuals
+# hist(sresid)
+# fitted.glmm <- model_sil_jac$gam$fitted              # Extract the fitted (predicted) values
+# plot(sresid ~ fitted.glmm)                    # Check for homoscedasticity 
+# plot(sresid ~ physeq_met_sil2$Day_of_year)  # plot the residuals against the independent variable(s)
+
+summary(model_sil_jac$mer)
+summary(model_sil_jac$gam)
+anova(model_sil_jac$gam)
+
+pdat <- expand.grid(Day_of_year=seq(0,350,14), Age="A", Sex="F", Reprod="active", Body_condition="2", Body_mass_grams=19.19)
+pred <- predict (model_sil_jac$gam, newdata = pdat, na.rm = T,
+                 type= "response", se.fit = TRUE, level=0)
+predframe <- data.frame (pdat, preds = pred$fit, se = pred$se.fit)
+
+ggplot(physeq_met_sil2, aes(x = Day_of_year, y = JaccardPC1)) + 
+  geom_point(alpha=0.3) +
+  xlab("Month") + ylab("Jaccard PC1 (8.40% of variance)") +
+  ggtitle("Silwood") +
+  theme_bw() +
+  geom_line(aes(y=preds), data=predframe, colour="springgreen3", size=1) +
+  geom_ribbon(data = predframe, aes(y = NULL, ymin = preds-se, ymax = preds+se), alpha=0.15) +
+  theme(axis.text.x=element_text(size=12),axis.title=element_text(size=14), 
+        title = element_text(size=14))  +
+  scale_x_continuous(breaks=cumsum(c(1,31,28,31,30,31,30,31,31,30,31,30,30)), 
+                     labels =c("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep",
+                               "Oct","Nov","Dec", "Jan"),
+                     expand = c(0,0))
+
+```
+
+Check other axes for seasonality
+```{r cache=TRUE}
+
+physeq_PC_sub <- physeq_met_sil[,c(35:37, 42)]
+colnames(physeq_PC_sub) <- c("PC1 (20%)", "PC2 (11.3%)", "PC3 (6.5%)", "Day_of_year")
+physeq_PC_sub$`PC1 (20%)` <- -(physeq_PC_sub$`PC1 (20%)`)
+physeq_PC_sub_melt <- melt(physeq_PC_sub, id.vars = "Day_of_year")
+
+ggplot(physeq_PC_sub_melt, aes(x=Day_of_year, y=value)) +
+  facet_wrap(~variable, scales = "free_y") +
+  geom_point() +
+  stat_smooth() +
+  theme_bw() +
+  xlab("Month") + ylab("PCoA value") + ggtitle("Silwood") +
+  scale_x_continuous(breaks=cumsum(c(1,31,28,31,30,31,30,31,31,30,31,30,30)), 
+                     labels =c("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug",
+                               "Sep","Oct","Nov","Dec", "Jan"),
+                     expand = c(0,0)) +
+  theme(axis.title = element_text(size=14), axis.text = element_text(size=12), 
+                                             strip.text = element_text(size=14),
+        title = element_text(size=14))
+
+```
+
+Plot within-individual changes between july-oct-feb
+```{r cache=TRUE}
+
+MonthJ_A <- c("June", "July", "August")
+MonthO_N <- c("September", "October", "November")
+MonthJ_F <- c( "January", "February", "March")
+physeq_met_sil$Month_group<- "NA"
+physeq_met_sil[which(physeq_met_sil$month%in%MonthJ_A),]$Month_group<-"Jun_Aug"
+physeq_met_sil[which(physeq_met_sil$month%in%MonthO_N),]$Month_group<-"Sept_Nov"
+physeq_met_sil[which(physeq_met_sil$month%in%MonthJ_F),]$Month_group<-"Jan_March"
+
+physeq_met_sil$Month_group <- as.factor(physeq_met_sil$Month_group)
+levels(physeq_met_sil$Month_group)[levels(physeq_met_sil$Month_group)=='NA'] <- NA
+physeq_met_month_sub <- subset(physeq_met_sil, Month_group!="NA")#
+#choose one sample per mouse per month
+physeq_met_mouse_sub <- physeq_met_month_sub %>% group_by(Month_group, ID) %>% sample_n(1) 
+#remove mice with only one sample
+mouse_recaps <- as.data.frame(summary(as.factor(physeq_met_mouse_sub$ID), maxsum = 300))
+mouse_recaps_multi <- subset(mouse_recaps, summary(physeq_met_mouse_sub$ID, maxsum = 300)>1)
+mouse_recap_list <- as.list(rownames(mouse_recaps_multi))
+physeq_met_recaps <- subset(physeq_met_mouse_sub, ID%in%mouse_recap_list) #77 obs 
+levels(physeq_met_recaps$ID)[levels(physeq_met_recaps$ID)==''] <- NA
+sil_physeq_met_recaps <- subset(physeq_met_recaps, ID!="NA")
+
+level_order5 <- c("Jun_Aug", "Sept_Nov", "Jan_March")
+
+#remove the feb-jul within year comparison - M904
+#Ones that don't follow population-level trend;
+#M842,M845,M899,M879, M873A,M662,M802,M756
+against_pop <- c("M845","M899","M882","M879","M662","M802","M756", "M900", "M870", "M878", "M889")
+sil_physeq_met_recaps$JOF_trend<- "with_pop"
+sil_physeq_met_recaps[which(sil_physeq_met_recaps$ID%in%against_pop),]$JOF_trend<-"against_pop"
+
+p4 <- ggplot(subset(sil_physeq_met_recaps, ID!="M904"), 
+       aes(x=factor(Month_group, levels = level_order5), y=-Axis.1, group=ID)) +
+  geom_point(aes(colour=JOF_trend)) +
+  geom_line(aes(colour=JOF_trend)) +
+  theme_bw() +
+  ylab("PC1") +
+  #ggtitle("Silwood") +
+  ylab("PC1 (20% variance)") +
+  xlab("Time of year") +
+  scale_color_manual(values = c("grey", "springgreen3")) +
+  theme(legend.position = "none", axis.text = element_text(size=14), 
+        axis.title = element_text(size=16),
+        axis.title.y = element_blank(), axis.text.y = element_blank()) +
+  scale_x_discrete(labels=c("Jun_Aug"="Jun-Aug", "Sept_Nov"="Sept-Nov",
+                            "Jan_March"="Jan-March"))+
+  ylim(-0.44622,0.44869)
+p4
+
+sil_physeq_met_recaps <- as.data.frame(sil_physeq_met_recaps)
+#saveRDS(sil_physeq_met_recaps, '~/Silwood_season_PC1_individual_shifts_random_sampling_per_month_JOF_plot.rds')
+
+#test within-individual changes -paired 2-sample t test
+colnames(sil_physeq_met_recaps) #43,51,60
+physeq_meta_test1 <- sil_physeq_met_recaps[,c(3,35,43)]
+head(physeq_meta_test1)
+summary(physeq_meta_test1)
+physeq_meta_J_O_test <- subset(physeq_meta_test1, Month_group=="Jun_Aug" |Month_group=="Sept_Nov" )
+head(physeq_meta_J_O_test)
+
+test.dat.mat <- acast(physeq_meta_J_O_test, ID ~ Month_group, value.var = "Axis.1")
+test.dat.mat <- as.data.frame(test.dat.mat)
+test.dat.mat
+nrow(subset(test.dat.mat, !is.na(Jun_Aug) & !is.na(Sept_Nov))) #n=16
+t.test(test.dat.mat$Jun_Aug, test.dat.mat$Sept_Nov, paired = T, na.action=na.omit)
+
+physeq_meta_OF_test <- subset(physeq_meta_test1, Month_group=="Jan_March" |Month_group=="Sept_Nov" )
+test.dat.mat <- acast(physeq_meta_OF_test, ID ~ Month_group, value.var = "Axis.1")
+test.dat.mat <- as.data.frame(test.dat.mat) 
+nrow(subset(test.dat.mat, !is.na(Jan_March) & !is.na(Sept_Nov)))#n=26
+t.test(test.dat.mat$Jan_March, test.dat.mat$Sept_Nov, paired = T, na.action=na.omit)
+```
+Combine population-level and individual-level plots for Wytham and Silwood
+```{r cache=TRUE}
+
+grid.arrange(p1,p3,p2,p4, ncol=2)
+
+```
+
+Stacked barplot of composition per month
+```{r cache=TRUE}
+
+ps.wyt.ra.FAMglom <- ps.wyt.ra %>%
+  tax_glom(taxrank = "Family") %>%                     # agglomerate at phylum level
+  #transform_sample_counts(function(x) {x/sum(x)} ) %>% # Transform to rel. abundance
+  psmelt() %>%                                         # Melt to long format
+  #filter(Abundance > 0.02) %>%                         # Filter out low abundance taxa
+  arrange(Family)
+ps.wyt.ra.FAMglom$Population <- "Wytham"
+
+ps.sil.ra.FAMglom <- ps.sil.ra %>%
+  tax_glom(taxrank = "Family") %>%                     # agglomerate at phylum level
+  psmelt() %>%                                         # Melt to long format
+  arrange(Family)
+ps.sil.ra.FAMglom$Population <- "Silwood"
+colnames(ps.sil.ra.FAMglom)
+ps.sil.ra.FAMglom <- ps.sil.ra.FAMglom[,c(1:4,20,49,50)]
+colnames(ps.sil.ra.FAMglom)[colnames(ps.sil.ra.FAMglom)=="month"] <- "Month"
+colnames(ps.wyt.ra.FAMglom)
+ps.wyt.ra.FAMglom <- ps.wyt.ra.FAMglom[,c(1:4,14,72,73)]
+ps.wyt.sil.FAMglom.comb <- rbind(ps.wyt.ra.FAMglom, ps.sil.ra.FAMglom)
+
+all_tax_list <- as.list(unique(as.character(ps.wyt.sil.FAMglom.comb$Family)))
+keep_tax_list <- c("Bacteroidales_S24-7_group", "Bifidobacteriaceae", "Coriobacteriaceae",
+                   "Deferribacteraceae","Desulfovibrionaceae","Enterococcaceae",
+                   "Lachnospiraceae", "Lactobacillaceae",  "Prevotellaceae",
+                   "Rikenellaceae", "Ruminococcaceae")
+
+diff_list <-as.character(setdiff(all_tax_list, keep_tax_list))
+ps.wyt.sil.FAMglom.comb$Family <- ps.wyt.sil.FAMglom.comb$Family %>% fct_collapse(Other = diff_list)
+
+colourCount = length(unique(ps.wyt.sil.FAMglom.comb$Family))
+colourCount
+getPalette = colorRampPalette(brewer.pal(12, "Paired"))
+level_order_month <- c("January", "February", "March", "April", "May", "June",
+                       "July", "August", "September", "October", "November", "December")
+level_order_fam <- c("Bacteroidales_S24-7_group", "Bifidobacteriaceae", 
+                     "Coriobacteriaceae","Deferribacteraceae", "Desulfovibrionaceae",
+                     "Enterococcaceae","Lachnospiraceae",  "Lactobacillaceae",
+                     "Prevotellaceae", "Rikenellaceae", "Ruminococcaceae", "Other")
+ps.wyt.sil.FAMglom.comb$Family <- factor(ps.wyt.sil.FAMglom.comb$Family, levels = level_order_fam)
+ps.wyt.sil.FAMglom.comb$Population <- factor(ps.wyt.sil.FAMglom.comb$Population, levels = c("Wytham", "Silwood"))
+
+ggplot(ps.wyt.sil.FAMglom.comb, aes(x = factor(Month, levels = level_order_month), y = Abundance, fill = Family)) + 
+  geom_bar(stat = "identity", position="fill", width = 1)  +
+  facet_wrap(~Population)+
+  ylab("Relative Abundance") + xlab("Month") +
+  theme_bw() +
+  theme(axis.text=element_text(size=12),
+        axis.text.x = element_text(angle = 90),
+        axis.title=element_text(size=14),
+        strip.text = element_text(size=14),
+        legend.text = element_text(size=12),
+        legend.title = element_text(size=14))+
+  scale_fill_manual(values = getPalette(colourCount)) +
+  scale_x_discrete(label=abbreviate, drop=F)
+
+```
+
+## Random forest analyses of PC1 
+
+#Wytham
+
+```{r cache=TRUE}
+library(randomForest)
+
+predictors <- otu_table(ps.wyt.ra)
+dim(predictors) 
+PC1 <- as.numeric(sample_data(ps.wyt.ra)$Axis.1) 
+data <- data.frame(PC1, predictors) 
+
+set.seed(321)
+wyt_PC1_RFR <- randomForest(PC1 ~ ., data = data, ntree=10000, importance=T)
+print(wyt_PC1_RFR) 
+```
+
+```{r cache=TRUE}
+## look at SV importance (mean decrease gini)
+wyt_imp_RF <- importance(wyt_PC1_RFR)
+wyt_imp_RF_dat <- data.frame(predictors = rownames(wyt_imp_RF), wyt_imp_RF)
+wyt_imp_RF_sort <- arrange(wyt_imp_RF_dat, desc(IncNodePurity))
+wyt_imp_RF_sort$predictors <- factor(wyt_imp_RF_sort$predictors, levels = wyt_imp_RF_sort$predictors)
+#saveRDS(imp_RF_sort, "~/Wyt_PC1_RandomForestRegression_ASV_importance.rds")
+
+wyt_imp_RF_sub <- wyt_imp_RF_sort[1:30, ]
+
+## coloured by family
+tax_tab <- tax_table(ps.wyt.ra)
+colnames(wyt_imp_RF_sub) <- c('ASV_name', '%.IncMSE', 'IncNodePurity')
+tax_SV_fam <- tax_tab[,5]
+tax_SV_fam <- as.data.frame(tax_SV_fam)
+tax_SV_fam$ASV_name <- rownames(tax_SV_fam)
+wyt_imp_plusfam <- merge(wyt_imp_RF_sub, tax_SV_fam, by='ASV_name', all.x = T)
+wyt_imp_plusfam_sort <- arrange(wyt_imp_plusfam, desc(IncNodePurity))
+
+```
+Plot relative abudnance of top 6 ASVs across seasons
+```{r cache=TRUE}
+
+top6_wyt <- as.list(as.character(wyt_imp_plusfam_sort$ASV_name[c(1:6)]))
+ps.wyt.top6 <- subset_taxa(ps.wyt.ra, taxa_names(ps.wyt.ra)%in%top6_wyt)
+
+sept_nov <- c("September", "October", "November")
+other_months <- c("January", "February", "March", "April", "May", "June", "July",
+                  "August", "December")
+sample_data(ps.wyt.top6)$Seasons <- "NA"
+sample_data(ps.wyt.top6)[which(sample_data(ps.wyt.top6)$Month%in%sept_nov),]$Seasons<-"Sept_Nov"
+sample_data(ps.wyt.top6)[which(sample_data(ps.wyt.top6)$Month%in%other_months),]$Seasons<-"Other_months"
+summary(as.factor(sample_data(ps.wyt.top6)$Seasons))
+
+ps.wyt.top6.melt <- psmelt(ps.wyt.top6)
+
+#calculate mean and se of abundances per season per ASV
+top6_season_sum <-  ddply(ps.wyt.top6.melt, c("OTU", "Seasons"), summarise,
+                       N   = length(Abundance),
+                       mean = mean(Abundance) ,
+                       sd  = sd(Abundance),
+                       se  = sd / sqrt(N))
+top6_season_sum
+colnames(top6_season_sum)[colnames(top6_season_sum)=="mean"] <- "Abundance"
+#add in families
+top6_season_sum$Family <- ps.wyt.top6.melt$Family[match(top6_season_sum$OTU, ps.wyt.top6.melt$OTU)]
+
+#plot barplot showing mean and se per season per asv
+p2 <- ggplot(top6_season_sum, aes(x=Seasons, y=Abundance)) +
+  geom_bar(stat = "identity",colour="black",aes(fill=Family)) +
+  geom_errorbar(data=top6_season_sum,
+                aes(ymax=Abundance+se, ymin=Abundance),
+                width=0.5) +
+  facet_wrap(~OTU, scales = "free_y", nrow = 1) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle=45, hjust=1, size=10),
+        axis.text.y = element_text(size=8), legend.position = "none") +
+  ggtitle("Wytham")
+p2#sort out colours in AffDes
+
+```
+#Silwood
+
+```{r cache=TRUE}
+
+predictors <- otu_table(ps.sil.ra)
+dim(predictors) #1045 asvs in 253 samples 
+PC1 <- as.numeric(sample_data(ps.sil.ra)$Axis.1) # Make one column for our outcome/response variable
+data <- data.frame(PC1, predictors) # Combine them into 1 data frame
+set.seed(321)
+sil_PC1_RFR <- randomForest(PC1 ~ ., data = data, ntree=10000, importance=T)
+print(sil_PC1_RFR) 
+```
+
+```{r cache=TRUE}
+sil_imp_RF <- importance(sil_PC1_RFR)
+sil_imp_RF_dat <- data.frame(predictors = rownames(sil_imp_RF), sil_imp_RF)
+sil_imp_RF_sort <- arrange(sil_imp_RF_dat, desc(IncNodePurity))# Order the predictor levels by importance
+sil_imp_RF_sort$predictors <- factor(sil_imp_RF_sort$predictors, levels = sil_imp_RF_sort$predictors)
+#saveRDS(imp_RF_sort, "~/Silwood_PC1_RandomForestRegression_ASV_importance.rds")
+
+sil_imp_RF_sub <- sil_imp_RF_sort[1:30, ]
+
+tax_tab <- tax_table(ps.sil.ra)
+colnames(sil_imp_RF_sub) <- c('ASV_name', '%.IncMSE', 'IncNodePurity')
+tax_SV_fam <- tax_tab[,5]
+tax_SV_fam <- as.data.frame(tax_SV_fam)
+tax_SV_fam$ASV_name <- rownames(tax_SV_fam)
+sil_imp_plusfam <- merge(sil_imp_RF_sub, tax_SV_fam, by='ASV_name', all.x = T)
+sil_imp_plusfam_sort <- arrange(sil_imp_plusfam, desc(IncNodePurity))
+
+#combine wytham and silwood RF results for plotting
+sil_imp_plusfam_sort$System <- "Silwood"
+colnames(sil_imp_plusfam_sort)
+wyt_imp_plusfam_sort$System <- "Wytham"
+colnames(wyt_imp_plusfam_sort)
+
+imp_comb_dat <- rbind(wyt_imp_plusfam_sort, sil_imp_plusfam_sort)
+imp_comb_dat$System <- factor(imp_comb_dat$System, levels = c("Wytham", "Silwood"))
+
+colourCount = length(unique(imp_comb_dat$Family))
+getPalette = colorRampPalette(brewer.pal(10, "Paired"))
+
+p1 <- ggplot(imp_comb_dat, aes(x = ASV_name, y = IncNodePurity, fill=Family)) +
+  facet_wrap(~System, ncol=2, scales="free_x") +
+  geom_bar(stat = "identity") +
+  xlab("Amplicon sequence variant") +
+  theme_bw() +
+  theme(axis.text=element_text(size=14), axis.title=element_text(size=16),
+        axis.text.x = element_blank(),
+        strip.text = element_text(size=16),
+        legend.text = element_text(size=14),
+        legend.title = element_text(size=16)) +
+  scale_fill_manual(values = getPalette(colourCount))
+p1
+
+```
+Relative abundance of top 6 Silwood ASVs across seasons
+```{r cache=TRUE}
+
+top6_sil <- as.list(as.character(sil_imp_plusfam_sort$ASV_name[c(1:6)]))
+ps.sil.top6 <- subset_taxa(ps.sil.ra, taxa_names(ps.sil.ra)%in%top6_sil)
+
+sept_nov <- c("September", "October", "November")
+other_months <- c("January", "February", "March", "April", "May", "June", "July",
+                  "August", "December")
+sample_data(ps.sil.top6)$Seasons <- "NA"
+sample_data(ps.sil.top6)[which(sample_data(ps.sil.top6)$month%in%sept_nov),]$Seasons<-"Sept_Nov"
+sample_data(ps.sil.top6)[which(sample_data(ps.sil.top6)$month%in%other_months),]$Seasons<-"Other_months"
+summary(as.factor(sample_data(ps.sil.top6)$Seasons))
+
+ps.sil.top6.melt <- psmelt(ps.sil.top6)
+
+#calculate mean and se of abundances per season per ASV
+top6_season_sum_sil <-  ddply(ps.sil.top6.melt, c("OTU", "Seasons"), summarise,
+                          N   = length(Abundance),
+                          mean = mean(Abundance) ,
+                          sd  = sd(Abundance),
+                          se  = sd / sqrt(N))
+top6_season_sum_sil
+colnames(top6_season_sum_sil)[colnames(top6_season_sum_sil)=="mean"] <- "Abundance"
+top6_season_sum_sil$Family <- ps.sil.top6.melt$Family[match(top6_season_sum_sil$OTU, ps.sil.top6.melt$OTU)]
+
+#plot barplot showing mean and se per season per asv
+p3 <- ggplot(top6_season_sum_sil, aes(x=Seasons, y=Abundance)) +
+  geom_bar(stat = "identity",colour="black",aes(fill=Family)) +
+  geom_errorbar(data=top6_season_sum_sil,
+                aes(ymax=Abundance+se, ymin=Abundance),
+                width=0.5) +
+  facet_wrap(~OTU, scales = "free_y", nrow = 1) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle=45, hjust=1, size=10),
+        axis.text.y = element_text(size=8), legend.position = "none") +
+  ggtitle("Silwood")
+p3#sort out colours in AffDes
+
+gridExtra::grid.arrange(p1,p2,p3, nrow=2)#sort out colours in AffDes
+
+```
+
+## Seasonal changes in richness
+
+#Wytham
+```{r cache=TRUE}
+library(breakaway)
+library(mgcv)
+#use phyloseq object that has taxon and sample-wise filtering but not ASV prev/abund filtering
+#ps.all.prune
+#separate wytham and silwood data, and add in full metadat for each pop
+
+#Wytham
+ps.wyt.nf <- subset_samples(ps.all.prune, System=="Wytham" & Species=="AS")
+ps.wyt.nf <- prune_taxa(taxa_sums(ps.wyt.nf) > 0, ps.wyt.nf)
+M <- as(sample_data(ps.wyt.ra), 'data.frame')
+rownames(M) <- M$Sequence_sample_code
+wyt_physeq_alpha <- phyloseq(sample_data(M), otu_table(otu_table(ps.wyt.nf)), tax_table(tax_table(ps.wyt.nf)))
+#saveRDS(wyt_physeq_alpha, '~/Wytham_phyloseq_WEWDSIL_combfilt_alphadiv_raw.rds')
+
+#richness estimates using breakaway
+ba <- breakaway(wyt_physeq_alpha)
+#make a dataframe of estimates (same order of samples as in physeq object)
+rich_dat <- as.data.frame(summary(ba))
+rich_dat2 <- rich_dat[,c(1,2,5)]
+colnames(rich_dat2) <- c("richness_estimate", "rich_est_error", "Sequence_sample_code")
+
+#add to main wytham data for modelling
+wyt.main.dat <- as(sample_data(wyt_physeq_alpha), 'data.frame')
+main.dat.rich <- merge(wyt.main.dat, rich_dat2, by="Sequence_sample_code")
+
+#prep metadata for GAMM model
+main.dat.rich <- subset(main.dat.rich, Grid=="Main")
+main.dat.rich$Collection_date <- as.Date(main.dat.rich$Collection_date, format= "%d/%m/%Y")
+main.dat.rich$Day_of_year <- format(main.dat.rich$Collection_date, "%j")
+main.dat.rich$Day_of_year <- as.numeric(main.dat.rich$Day_of_year)
+M$XPIT_tag <- as.factor(M$XPIT_tag)
+levels(main.dat.rich$XPIT_tag)[levels(main.dat.rich$XPIT_tag)==''] <- NA
+main.dat.rich$Year <- as.factor(main.dat.rich$Year)
+main.dat.rich <- subset(main.dat.rich, Grid=="Main" & !is.na(XPIT_tag)) 
+main.dat.rich$Seq_run_comb <- paste(main.dat.rich$Sequencing_round.x, main.dat.rich$Miseq_run.x, sep="_")
+main.dat.rich$Seq_run_comb <- as.factor(main.dat.rich$Seq_run_comb) 
+main.dat.rich$Sex <- main.dat.rich$Sex %>% fct_collapse(F = c("F", "F?"), M=c("M", "M?"))
+levels(main.dat.rich$Sex)[levels(main.dat.rich$Sex)==''] <- NA
+main.dat.rich$Age <- main.dat.rich$Age %>% fct_collapse(J = c("J", "J?"), SA=c("SA", "SA?"))
+levels(main.dat.rich$Age)[levels(main.dat.rich$Age)==''] <- NA
+main.dat.rich$Reprod <- main.dat.rich$Reprod%>% 
+  fct_collapse(active = c("IMP_NIPP","LACT", "NIPP", "PERF", "Perf, plug",
+                          "PREG", "PREG/LACT", "Preg?","PREG?", "Preg? Imp",
+                          "TL", "TL+"))
+main.dat.rich$Reprod <- main.dat.rich$Reprod%>% 
+  fct_collapse(inactive = c("TA", "TA?","TS", "IMP", "IMP?"))
+levels(main.dat.rich$Reprod)[levels(main.dat.rich$Reprod)==''] <- NA
+main.dat.rich$Body_condition <- as.factor(main.dat.rich$Body_condition)
+#need to get rid of all NA's to get Rsq values
+main.dat.rich_sub <- subset(main.dat.rich, !is.na(Age) & !is.na(Sex) & !is.na(Reprod) &
+                           !is.na(Body_mass_g) & !is.na(Body_condition))
+
+
+#GAMM of seasonal richness 
+model1 <- gamm(richness_estimate ~ s(Day_of_year, bs = "cc", k = 24) + 
+                 Year + Sex + Reprod + Age + Body_mass_g + Body_condition + Seq_run_comb,
+               data = main.dat.rich_sub,
+               random=list(XPIT_tag=~1),
+               na.action = na.exclude)
+
+summary(model1$gam)
+anova(model1$gam)
+plot(model1$gam)
+
+```
+
+#Silwood
+
+```{r cache=TRUE}
+
+ps.sil.nf <- subset_samples(ps.all.prune, System=="Silwood")
+ps.sil.nf <- prune_taxa(taxa_sums(ps.sil.nf) > 0, ps.sil.nf)
+M <- as(sample_data(ps.sil.ra), 'data.frame')
+rownames(M) <- M$Sequence_sample_code
+ps.sil.alpha <- phyloseq(sample_data(M), otu_table(otu_table(ps.sil.nf)), tax_table(tax_table(ps.sil.nf)))
+#saveRDS(ps.sil.alpha, '~/Silwood_phyloseq_WEWDSIL_combfilt_alphadiv_raw.rds')
+
+#richness estimates using breakaway
+ba <- breakaway(ps.sil.alpha)
+#make a dataframe of estimates (same order of samples as in physeq object)
+rich_dat <- as.data.frame(summary(ba))
+rich_dat2 <- rich_dat[,c(1,2,5)]
+colnames(rich_dat2) <- c("richness_estimate", "rich_est_error", "Sequence_sample_code")
+
+#add to main wytham data for modelling
+sil.main.dat <- as(sample_data(ps.sil.alpha), 'data.frame')
+main.dat.rich <- merge(sil.main.dat, rich_dat2, by="Sequence_sample_code")
+main.dat.rich$date <- as.character(main.dat.rich$date)
+main.dat.rich$date <- as.Date(main.dat.rich$date, format= "%d/%m/%Y") #now collection date is recognised as in date format
+main.dat.rich$Day_of_year <- format(main.dat.rich$date, "%j")#now get day of the year
+main.dat.rich$Day_of_year <- as.numeric(main.dat.rich$Day_of_year)
+main.dat.rich$Reprod <- main.dat.rich$Reprod%>% 
+  fct_collapse(active = c("NIPPLES", "PERF", "PREG", "TL", "TL+"),
+               inactive = c("IMP", "TA", "TS"))
+main.dat.rich$Body_condition <- as.factor(main.dat.rich$Body_condition)
+
+physeq_met_sil2 <- subset(main.dat.rich, months!="Nov-14" & 
+                           !is.na(Body_condition) & !is.na(Body_mass_grams))
+
+#GAMM of richness ~ DOY 
+model2 <- gamm(richness_estimate ~ s(Day_of_year, bs = "cc", k = 18) + 
+                 Sex + Reprod + Age + Body_mass_grams + Body_condition,
+               data = physeq_met_sil2,
+               random=list(ID=~1),
+               na.action = na.exclude)
+
+summary(model2$gam)
+anova(model2$gam)
+plot(model2$gam)
+
+#check model assumptions
+# sresid <- model2$gam$residuals
+# hist(sresid)
+# fitted.glmm <- model2$gam$fitted            
+# plot(sresid ~ fitted.glmm)                  
+# plot(sresid ~ phseq_met_sil2$Day_of_year) 
+
+pdat <- expand.grid(Day_of_year=seq(0,365,14), Age="A", Sex="F", Reprod="active",
+                    Body_condition="2", Body_mass_grams=19.19)
+pred <- predict (model2$gam, newdata = pdat, na.rm = T,
+                 type= "response", se.fit = TRUE, level=0)
+predframe <- data.frame (pdat, preds = pred$fit, se = pred$se.fit)
+
+#plot fitted values with raw data
+ggplot(physeq_met_sil2, aes(x = Day_of_year, y = richness_estimate)) + 
+  geom_point(alpha=0.3) +
+  xlab("Month") + ylab("Microbial richness estimate") +
+  #ggtitle("Silwood") +
+  theme_bw() +
+  geom_line(aes(y=preds), data=predframe, colour="springgreen3", size=1) +
+  geom_ribbon(data = predframe, aes(y = NULL, ymin = preds-se, ymax = preds+se), 
+              alpha=0.15) +
+  theme(axis.text.x=element_text(size=12),axis.title=element_text(size=14), 
+        title = element_text(size=14))  +
+  scale_x_continuous(breaks=cumsum(c(1,31,28,31,30,31,30,31,31,30,31,30,30)), 
+                     labels =c("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug",
+                               "Sep","Oct","Nov","Dec", "Jan"),
+                     expand = c(0,0))
+
+
+```
+
+##### Section 7: Individuality and seasonal convergence
+
+##Wytham
+
+Prep data
+```{r cache=TRUE}
+library(phyloseq)
+library(ggplot2)
+library(plyr); library(dplyr)
+library(reshape2)
+library(forcats)
+library(vegan)
+
+ps.wyt.ra 
+
+M <- as(sample_data(ps.wyt.ra), 'data.frame')
+summary(M$Collection_date) #format is dd/mm/yyyy, currently a factor
+M$Collection_date <- as.Date(M$Collection_date, format= "%d/%m/%Y")
+M$Time_cont <- as.numeric(M$Collection_date)
+M$Day_of_year <- format(M$Collection_date, "%j")#now get day of the year
+M$Day_of_year <- as.numeric(M$Day_of_year)
+M$M_Y<-paste(M$Month,M$Year,sep="/")
+M$XPIT_tag <- as.factor(M$XPIT_tag)
+levels(M$XPIT_tag)[levels(M$XPIT_tag)==''] <- NA
+length(levels(M$XPIT_tag)) 
+M <- subset(M, !is.na(XPIT_tag)) 
+ps.wyt.ra.known.ind <- phyloseq(otu_table(otu_table(ps.wyt.ra)), 
+                                tax_table(tax_table(ps.wyt.ra)), sample_data(M))
+
+#dissimilarity matrix (Bray-curtis)
+D<- phyloseq::distance(ps.wyt.ra.known.ind, method = "bray", type = "samples")
+D <- as.matrix(D)
+
+#time difference matrix
+#now make matrix of pairwise time differences using Time_0
+Time <- as.matrix(dist(sample_data(ps.wyt.ra.known.ind)$Time_cont), labels=TRUE, dimnames=list(rownames(sample_data(ps.wyt.ra.known.ind)), rownames(sample_data(ps.wyt.ra.known.ind))))
+colnames(Time) <- rownames(Time) <- rownames(sample_data(ps.wyt.ra.known.ind))
+
+#Now melt to long format and combine D and Time for each pair of sampels
+Time_melt <- melt(Time)
+D_melt <- melt(D)
+Time_melt$Sample_pair <- paste(Time_melt$Var1, Time_melt$Var2, sep="-") 
+D_melt$Sample_pair <- paste(D_melt$Var1, D_melt$Var2, sep="-")
+
+#want to make 2 new columns with corresponding pit tags to each sample
+colnames(D_melt)[1] <- "Sequence_sample_code"
+D_melt$PIT.A <- "NA"
+D_melt$PIT.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"XPIT_tag"] 
+D_melt$Time0.A <- "NA"
+D_melt$Time0.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Time_cont"] 
+D_melt$Collection_date.A <- "NA"
+D_melt$Collection_date.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Collection_date"]
+D_melt$DOY.A <- "NA"
+D_melt$DOY.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Day_of_year"]
+D_melt$Month.A <- "NA"
+D_melt$Month.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Month"]
+D_melt$Year.A <- "NA"
+D_melt$Year.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Sampling_year"]
+D_melt$M_Y.A <- "NA"
+D_melt$M_Y.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"M_Y"]
+colnames(D_melt)[1] <- "Var1"
+colnames(D_melt)[2] <- "Sequence_sample_code"
+D_melt$PIT.B <- "NA"
+D_melt$PIT.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"XPIT_tag"] 
+D_melt$Time0.B <- "NA"
+D_melt$Time0.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Time_cont"]
+D_melt$Collection_date.B <- "NA"
+D_melt$Collection_date.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Collection_date"]
+D_melt$DOY.B <- "NA"
+D_melt$DOY.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Day_of_year"]
+D_melt$Month.B <- "NA"
+D_melt$Month.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Month"]
+D_melt$Year.B <- "NA"
+D_melt$Year.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Sampling_year"]
+D_melt$M_Y.B <- "NA"
+D_melt$M_Y.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"M_Y"]
+colnames(D_melt)[2] <- "Var2"
+
+Distance_Time_merge <- merge(Time_melt, D_melt, by="Sample_pair")
+head(Distance_Time_merge) 
+Distance_Time_merge <- Distance_Time_merge[Distance_Time_merge$Var1.x!=Distance_Time_merge$Var2.x, ]
+
+#save BC distance data
+#write.csv(Distance_Time_merge, '~/Wytham_season_BC_time_dist_full_data.csv')
+
+```
+
+Within-individual change at different time lags 
+
+```{r cache=TRUE}
+# now look at within-individual similarity at different time lags
+Dist_time_withind <- Distance_Time_merge[Distance_Time_merge$PIT.A==Distance_Time_merge$PIT.B, ] 
+Dist_time_withind_2 <- subset(Dist_time_withind, value.x!=0) 
+#Dist_time_withind_0 <- subset(Dist_time_withind, value.x==0)
+#head(Dist_time_withind_0)
+#head(Dist_time_withind_2) 
+
+#now keep only mice caught 3 or more times
+M <- as(sample_data(ps.wyt.ra), 'data.frame')
+M$XPIT_tag <- as.factor(M$XPIT_tag)
+levels(M$XPIT_tag)[levels(M$XPIT_tag)==''] <- NA
+#length(levels(M$XPIT_tag))
+M <- as.data.frame(M)
+M <- subset(M, !(is.na(XPIT_tag)))
+
+mouse_recaps <- as.data.frame(summary(as.factor(M$XPIT_tag), maxsum = 300))
+mouse_recaps_multi <- subset(mouse_recaps, summary(as.factor(M$XPIT_tag), maxsum = 300)>=3)
+mouse_recap_list <- as.list(rownames(mouse_recaps_multi))
+#mouse_recap_list
+
+Dist_time_withind_3 <- subset(Dist_time_withind_2, PIT.A%in%mouse_recap_list)
+
+p1 <- ggplot(Dist_time_withind_3, aes(x=value.x, y=value.y)) +
+  geom_point() +
+  #geom_line(aes(group=PIT.A)) + looks messy with individual lines
+  stat_smooth(method = "loess", colour="dodgerblue") + 
+  ylab("Bray-Curtis dissimilarity") +
+  xlab("Number of days between sampling") +
+  theme_bw() +
+  theme(axis.text.x=element_text(angle=60, hjust=1, size=11),axis.title=element_text(size=14), 
+        title = element_text(size=14)) +
+  ggtitle("Wytham")
+p1
+```
+
+```{r cache=TRUE}
+### log-linear analysis
+Dist_time_withind_3$BC_sim = 1- Dist_time_withind_3$value.y#convert BC to similarity by 1-BC
+
+mdl.1 <- lm(log(BC_sim+1) ~ value.x, data = Dist_time_withind_3)
+summary(mdl.1)
+# plot(mdl.1)
+# AIC(mdl.1)
+
+#use it for prediction
+summary(Dist_time_withind_3$value.x)#predict between 9-252 days
+pdat <- expand.grid(value.x=seq(9,252,7))
+pdat[36,] <- 252
+
+pred <- predict (mdl.1, newdata = pdat, na.rm = T,
+                 type= "response", se.fit = TRUE, level=0,
+                 interval = "prediction")
+predframe <- data.frame (pdat, preds = pred$fit, se = pred$se.fit)
+Dist_time_withind_wyt <- Dist_time_withind_3
+predframe_wyt <- predframe
+
+#plot fitted values with raw data
+p1 <- ggplot(Dist_time_withind_wyt, aes(x=value.x, y=log(BC_sim+1))) +
+  geom_point(alpha=0.3) +
+  #geom_line(aes(group=PIT.A)) + looks messy with individual lines
+  #stat_smooth(method = "loess", colour="dodgerblue", se=F) +
+  geom_line(aes(y=preds.fit), data=predframe_wyt, colour="dodgerblue", size=1) +
+  geom_ribbon(data = predframe_wyt, aes(y = NULL, ymin = preds.fit-(1.96*se),
+                                        ymax = preds.fit+(1.96*se)), alpha=0.15) +
+  ylab("log((1- Bray-Curtis dissimilarity) +1)") +
+  xlab("Number of days between sampling") +
+  theme_bw() +
+  theme(axis.text.x=element_text(size=11),axis.title=element_text(size=14), 
+        title = element_text(size=14)) +
+  ggtitle("Wytham")
+p1
+```
+
+```{r cache=TRUE}
+#see how the rate of change over time changes voer different timescales
+Dist_time_withind_3$rate_change = Dist_time_withind_3$BC_sim / Dist_time_withind_3$value.x
+summary(Dist_time_withind_3$value.x) #min=9 max=252
+#look at average rate of change within individuals over different timescales; 
+#<30 , 30<x>90, 90<x>180, 180<x>365
+
+#within 1 month
+summary(subset(Dist_time_withind_3, value.x<30)$rate_change)#mean=0.019029
+sd(subset(Dist_time_withind_3, value.x<30)$rate_change)#sd=0.0108052
+length(subset(Dist_time_withind_3, value.x<30)$rate_change) #n=418 pairwise comaprisions
+#between 1 and 3 months
+summary(subset(Dist_time_withind_3, value.x>=30 & value.x<90)$rate_change)#mean=5.685e-03 (0.005685)
+sd(subset(Dist_time_withind_3, value.x>=30 & value.x<90)$rate_change)#sd=0.003528637
+length(subset(Dist_time_withind_3, value.x>=30 & value.x<90)$rate_change)#n=520
+#between 3 and 6 months
+summary(subset(Dist_time_withind_3, value.x>=90 & value.x<180)$rate_change)#mean=0.0021112
+sd(subset(Dist_time_withind_3, value.x>=90 & value.x<180)$rate_change)#sd=0.001080227
+length(subset(Dist_time_withind_3, value.x>=90 & value.x<180)$rate_change)#n=292
+#between 6 months - 1 year
+summary(subset(Dist_time_withind_3, value.x>=180 & value.x<365)$rate_change)#mean=0.0008271
+sd(subset(Dist_time_withind_3, value.x>=180 & value.x<365)$rate_change)#sd=0.0003225315
+length(subset(Dist_time_withind_3, value.x>=180 & value.x<365)$rate_change)#n=40
+
+```
+
+Between-individual variation per month 
+```{r cache=TRUE}
+#are individuals more similar at certain times of year? 
+Dist_time_same_time <- Distance_Time_merge[Distance_Time_merge$M_Y.A==Distance_Time_merge$M_Y.B, ]
+Dist_time_same_time <- Dist_time_same_time[Dist_time_same_time$PIT.A!=Dist_time_same_time$PIT.B, ] 
+
+level_order <- c("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+#plot BC dist per per trap date 
+names(Distance_Time_merge)
+Dist_time_same_time <- Distance_Time_merge[Distance_Time_merge$Collection_date.A==Distance_Time_merge$Collection_date.B, ]
+Dist_time_same_time <- Dist_time_same_time[Dist_time_same_time$PIT.A!=Dist_time_same_time$PIT.B, ] 
+
+# add average within-individual BC as a dashed reference line 
+# mean(Dist_time_withind_2$value.y) 
+# sd(Dist_time_withind_2$value.y)
+se = sd(Dist_time_withind_2$value.y)/ sqrt(nrow(Dist_time_withind_2))
+
+p2b <- ggplot(Dist_time_same_time, aes(x=DOY.A, y=value.y)) +
+  geom_point(alpha=0.3) +
+  geom_smooth(method="gam", formula = y ~ s(x, bs = "cc"), colour="dodgerblue") +
+  geom_hline(yintercept = 0.7102018, colour="red", size=1, linetype=2) +
+  geom_ribbon(aes(ymin=0.7102018-se, ymax=0.7102018+se), alpha=0.2) +
+  ggtitle("Wytham") +
+  ylab("Bray-Curtis dissimilarity") +
+  xlab("Month") +
+  theme_bw() +
+  theme(axis.text.x=element_text( size=11),axis.title=element_text(size=14), 
+        title = element_text(size=14)) +
+  scale_x_continuous(breaks=cumsum(c(1,31,28,31,30,31,30,31,31,30,31,30)), 
+                     labels =c("Jan","Feb","Mar","Apr","May","Jun","Jul",
+                               "Aug","Sep","Oct","Nov","Dec"),
+                     expand = c(0.015,0.015))
+p2b
+```
+
+Overall within vs between individual BC boxplots 
+```{r cache=TRUE}
+
+Dist_time_same_time$comparison <- "Same_time"
+Dist_time_withind_2$comparison <- "Same_mouse"
+
+Dist_merge_within_betwn <- rbind(Dist_time_same_time, Dist_time_withind_2)
+
+p5 <- ggplot(Dist_merge_within_betwn, aes(x=comparison, y=value.y)) +
+  geom_boxplot(notch = T, colour="dodgerblue", fill="dodgerblue", alpha=0.3) +
+  theme_bw() +
+  xlab("Comparison") + ylab("Bray-Curtis dissimilarity") +
+  ggtitle("Wytham") +
+  scale_x_discrete(labels=c("Same mouse", "Same date")) +
+  theme(axis.text.x=element_text(size=11), 
+        axis.title=element_text(size=12), 
+        title = element_text(size=14)) +
+  ylim(0.125,1)
+p5
+```
+##Silwood 
+
+Prep data
+```{r cache=TRUE}
+
+#make continuous time since start variable
+sample_data(ps.sil.ra)$Collection_date <- as.Date(sample_data(ps.sil.ra)$date, format= "%d/%m/%Y") 
+sample_data(ps.sil.ra)$Time_0 <- as.numeric(sample_data(ps.sil.ra)$Collection_date)
+sample_data(ps.sil.ra)$Day_of_year <- format(sample_data(ps.sil.ra)$Collection_date, "%j")
+sample_data(ps.sil.ra)$Day_of_year <- as.numeric(sample_data(ps.sil.ra)$Day_of_year)
+sample_data(ps.sil.ra)$M_Y<-paste(sample_data(ps.sil.ra)$month,sample_data(ps.sil.ra)$year,sep="/")
+M <- as(sample_data(ps.sil.ra), 'data.frame')
+
+#dissimilarity matrix (Bray-curtis)
+D<- phyloseq::distance(ps.sil.ra, method = "bray", type = "samples")
+D <- as.matrix(D)
+
+#time difference matrix
+#now make matrix of pairwise time differences using Time_0
+Time <- as.matrix(dist(sample_data(ps.sil.ra)$Time_0), labels=TRUE, dimnames=list(rownames(sample_data(ps.sil.ra)), rownames(sample_data(ps.sil.ra))))
+colnames(Time) <- rownames(Time) <- rownames(sample_data(ps.sil.ra))
+
+#Now melt to long format and combine D and Time for each pair of sampels
+Time_melt <- melt(Time)
+D_melt <- melt(D)
+Time_melt$Sample_pair <- paste(Time_melt$Var1, Time_melt$Var2, sep="-") 
+D_melt$Sample_pair <- paste(D_melt$Var1, D_melt$Var2, sep="-")
+
+#want to make 2 new columns with corresponding pit tags to each sample
+colnames(D_melt)[1] <- "Sequence_sample_code"
+D_melt$PIT.A <- "NA"
+D_melt$PIT.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"ID"] 
+D_melt$Time0.A <- "NA"
+D_melt$Time0.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Time_0"] 
+D_melt$M_Y.A <- "NA"
+D_melt$M_Y.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"M_Y"]
+D_melt$month.A <- "NA"
+D_melt$month.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"month"]
+D_melt$Collection_date.A <- "NA"
+D_melt$Collection_date.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Collection_date"]
+D_melt$DOY.A <- "NA"
+D_melt$DOY.A = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Day_of_year"]
+colnames(D_melt)[1] <- "Var1"
+colnames(D_melt)[2] <- "Sequence_sample_code"
+D_melt$PIT.B <- "NA"
+D_melt$PIT.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"ID"] 
+D_melt$Time0.B <- "NA"
+D_melt$Time0.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Time_0"]
+D_melt$M_Y.B <- "NA"
+D_melt$M_Y.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"M_Y"]
+D_melt$month.B <- "NA"
+D_melt$month.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"month"]
+D_melt$Collection_date.B <- "NA"
+D_melt$Collection_date.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Collection_date"]
+D_melt$DOY.B <- "NA"
+D_melt$DOY.B = M[match(D_melt$Sequence_sample_code, M$Sequence_sample_code),"Day_of_year"]
+colnames(D_melt)[2] <- "Var2"
+
+Distance_Time_merge <- merge(Time_melt, D_melt, by="Sample_pair")
+head(Distance_Time_merge) 
+Distance_Time_merge <- Distance_Time_merge[Distance_Time_merge$Var1.x!=Distance_Time_merge$Var2.x, ]
+#save full BC / time dist data
+#write.csv(Distance_Time_merge, '~/Silwood_season_BC_time_dist_full_data.csv')
+```
+
+Within-individual similarity at different time lags
+```{r cache=TRUE}
+Dist_time_withind <- Distance_Time_merge[Distance_Time_merge$PIT.A==Distance_Time_merge$PIT.B, ]
+Dist_time_withind_2 <- subset(Dist_time_withind, value.x!=0) 
+#keep only mice caught 3 or more times
+mouse_recaps <- as.data.frame(summary(as.factor(sample_data(ps.sil.ra)$ID), maxsum = 300))
+mouse_recaps_multi <- subset(mouse_recaps, summary(as.factor(sample_data(ps.sil.ra)$ID), maxsum = 300)>=3) 
+mouse_recap_list <- as.list(rownames(mouse_recaps_multi))
+Dist_time_withind_3 <- subset(Dist_time_withind_2, PIT.A%in%mouse_recap_list)
+physeq_sil_recaps <- subset_samples(ps.sil.ra, ID%in%mouse_recap_list)
+
+#run time-decay log linear model
+#convert BC to similarity by 1-BC
+summary(Dist_time_withind_3$value.x)#min=7 max=281 days between samples
+Dist_time_withind_3$BC_sim = 1- Dist_time_withind_3$value.y
+
+mdl.2 <- lm(log(BC_sim+1) ~ value.x, data = Dist_time_withind_3)
+summary(mdl.2)
+plot(mdl.2)
+AIC(mdl.2)
+
+#use it for prediction
+pdat <- expand.grid(value.x=seq(7,281,7))
+pred <- predict (mdl.2, newdata = pdat, na.rm = T,
+                 type= "response", se.fit = TRUE, level=0)
+predframe <- data.frame (pdat, preds = pred$fit, se = pred$se.fit)
+
+Dist_time_withind_sil <- Dist_time_withind_3
+predframe_sil <- predframe
+
+#plot fitted values with raw data
+p3 <- ggplot(Dist_time_withind_sil, aes(x=value.x, y=log(BC_sim+1))) +
+  geom_point(alpha=0.3) +
+  geom_line(aes(y=preds), data=predframe_sil, colour="springgreen3", size=1) +
+  geom_ribbon(data = predframe_sil, aes(y = NULL, ymin = preds-se, ymax = preds+se), alpha=0.15) +
+  ylab("log((1- Bray-Curtis dissimilarity) +1)") +
+  xlab("Number of days between sampling") +
+  theme_bw() +
+  theme(axis.text.x=element_text(size=11),axis.title=element_text(size=14), 
+        title = element_text(size=14)) +
+  ggtitle("Silwood")
+p3
+```
+
+```{r cache=TRUE}
+#see how the rate of change over time changes voer different timescales
+Dist_time_withind_3$rate_change = Dist_time_withind_3$BC_sim / Dist_time_withind_3$value.x
+# summary(Dist_time_withind_3$value.x) #min=9 max=252
+#look at average rate of change within individuals over different timescales; <30 , 30<x>90, 90<x>180, 180<x>365
+
+#within 1 month
+summary(subset(Dist_time_withind_3, value.x<30)$rate_change)
+sd(subset(Dist_time_withind_3, value.x<30)$rate_change)
+length(subset(Dist_time_withind_3, value.x<30)$rate_change) 
+#between 1 and 3 months
+summary(subset(Dist_time_withind_3, value.x>=30 & value.x<90)$rate_change)
+sd(subset(Dist_time_withind_3, value.x>=30 & value.x<90)$rate_change)
+length(subset(Dist_time_withind_3, value.x>=30 & value.x<90)$rate_change)
+#between 3 and 6 months
+summary(subset(Dist_time_withind_3, value.x>=90 & value.x<180)$rate_change)
+sd(subset(Dist_time_withind_3, value.x>=90 & value.x<180)$rate_change)
+length(subset(Dist_time_withind_3, value.x>=90 & value.x<180)$rate_change)
+#between 6 months - 1 year
+summary(subset(Dist_time_withind_3, value.x>=180 & value.x<365)$rate_change)
+sd(subset(Dist_time_withind_3, value.x>=180 & value.x<365)$rate_change)
+length(subset(Dist_time_withind_3, value.x>=180 & value.x<365)$rate_change)
+```
+
+### Between-individual variation per month
+```{r cache=TRUE}
+#are individuals more similar at certain times of year? 
+Dist_time_same_time <- Distance_Time_merge[Distance_Time_merge$M_Y.A==Distance_Time_merge$M_Y.B, ]
+Dist_time_same_time <- Dist_time_same_time[Dist_time_same_time$PIT.A!=Dist_time_same_time$PIT.B, ]
+Dist_time_same_time$M_Y.A <- as.factor(Dist_time_same_time$M_Y.A)
+level_order <- c("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+#BC per trap date 
+# add average within-individual BC as a dashed reference line 
+mean(Dist_time_withind_2$value.y) 
+sd(Dist_time_withind_2$value.y) 
+se = sd(Dist_time_withind_2$value.y)/ sqrt(nrow(Dist_time_withind_2))
+se
+
+Dist_time_same_time2 <- Distance_Time_merge[Distance_Time_merge$Collection_date.A==Distance_Time_merge$Collection_date.B, ]
+
+p4b <- ggplot(Dist_time_same_time2, aes(x=DOY.A, y=value.y)) +
+  geom_point( alpha=0.3) +
+  geom_smooth(method="gam", formula = y ~ s(x, bs = "cc"), colour="springgreen3") +
+  geom_hline(yintercept = 0.612938, colour="red", size=1, linetype=2) +
+  geom_ribbon(aes(ymin=0.612938-se, ymax=0.612938+se), alpha=0.2) +
+  ggtitle("Silwood") +
+  #facet_wrap(~Year.B) +
+  ylab("Bray-Curtis dissimilarity") +
+  xlab("Month") +
+  theme_bw() +
+  theme(axis.text.x=element_text( size=11),axis.title=element_text(size=14), 
+        title = element_text(size=14)) +
+  scale_x_continuous(breaks=cumsum(c(15,31,28,31,30,31,30,31,31,30,31,30)), 
+                     labels =c("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"),
+                     expand = c(0.015,0.015))
+ p4b
+```
+
+Overall within vs. between individual BC 
+```{r cache=TRUE}
+Dist_time_same_time$comparison <- "Same_time"
+Dist_time_withind_2$comparison <- "Same_mouse"
+Dist_merge_within_betwn <- rbind(Dist_time_same_time, Dist_time_withind_2)
+
+p6 <- ggplot(Dist_merge_within_betwn, aes(x=comparison, y=value.y)) +
+  geom_boxplot(notch = T, colour="springgreen3", fill="springgreen3", alpha=0.3) +
+  theme_bw() +
+  xlab("Comparison") + ylab("Bray-Curtis dissimilarity") +
+  ggtitle("Silwood") +
+  scale_x_discrete(labels=c("Same mouse", "Same date")) +
+  theme(axis.text.x=element_text(size=11), 
+        axis.title=element_text(size=12), 
+        title = element_text(size=14)) +
+  ylim(0.125,1)
+p6
+```
+Plot all together
+```{r cache=TRUE}
+library(gridExtra)
+#make y axes on same scale and get rid of labels for silwood
+#summary(log(Dist_time_withind_3$BC_sim +1)) #min=0.05519, max=0.55959 
+p1<- p1+ylim(0,0.6)
+p3<- p3+ylim(0,0.6)
+p2b <- p2b + ylim(0.125,1) 
+p4b <- p4b + ylim(0.125,1) 
+
+grid.arrange(p1,p3,p2b, p4b, p5, p6, ncol=2)
+```
